@@ -141,6 +141,7 @@ export interface AssetRow {
   status: asset_status;
   uploadedBy: number;
   createdAt: Date;
+  deletedAt: Date | null;
 }
 
 @Injectable()
