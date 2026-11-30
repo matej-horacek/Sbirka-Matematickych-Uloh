@@ -6,13 +6,13 @@ export const authRoutes: RouteRecordRaw[] = [
     path: '/login',
     name: 'login',
     component: () => import('./pages/LoginPage.vue'),
-    meta: { public: true },
+    meta: { public: true , hideNavbar: true},
   },
   {
     path: '/register',
     name: 'register',
     component: () => import('./pages/RegisterPage.vue'),
-    meta: { public: true },
+    meta: { public: true , hideNavbar: true},
   },
   {
     // Simple page for trying the user endpoints (needs a login).

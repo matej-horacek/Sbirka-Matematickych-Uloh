@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
 import type { WorksheetListItem } from '../types'
 
 const props = defineProps<{
@@ -8,6 +7,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  /** The tile was clicked: show the worksheet's details. */
+  open: [worksheet: WorksheetListItem]
   delete: [worksheet: WorksheetListItem]
 }>()
 
@@ -30,10 +31,11 @@ const previewRows = computed(() =>
 
 <template>
   <div class="tile">
-    <RouterLink
+    <button
+      type="button"
       class="tile__link"
-      :to="{ name: 'worksheet-editor', params: { id: worksheet.id } }"
-      :title="`Upravit list ${worksheet.name}`"
+      :title="`Zobrazit list ${worksheet.name}`"
+      @click="emit('open', worksheet)"
     >
       <span class="tile__paper" aria-hidden="true">
         <span class="tile__paper-title" />
@@ -46,7 +48,7 @@ const previewRows = computed(() =>
 
       <span class="tile__name">{{ worksheet.name || 'Bez názvu' }}</span>
       <span class="tile__count">{{ problemCount }}</span>
-    </RouterLink>
+    </button>
 
     <button
       type="button"
@@ -70,9 +72,15 @@ const previewRows = computed(() =>
   flex-direction: column;
   align-items: center;
   gap: 0.35rem;
+  width: 100%;
+  padding: 0;
   color: var(--color-ink);
+  background: none;
+  border: 0;
+  font: inherit;
   text-align: center;
   text-decoration: none;
+  cursor: pointer;
 }
 
 /* ---------- the sheet of paper ---------- */
