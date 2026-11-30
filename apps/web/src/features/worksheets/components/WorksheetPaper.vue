@@ -9,7 +9,9 @@ import {
   PAGE_WIDTH_PX,
   paperCssVars,
   type PaperBlock,
+  type PaperProblemItem,
 } from '../lib/paper'
+import { PROBLEM_COLUMNS } from '../lib/worksheetOptions'
 import type { WorksheetLayout } from '../types'
 import WorksheetPaperBlock from './WorksheetPaperBlock.vue'
 
@@ -44,14 +46,23 @@ const blocks = computed<PaperBlock[]>(() => {
     list.push({ kind: 'heading', key: 'heading' })
   }
 
-  props.problems.forEach((problem, index) => {
-    list.push({
-      kind: 'problem',
-      key: `problem-${problem.id ?? index}`,
-      number: index + 1,
-      problem,
-    })
-  })
+  const items: PaperProblemItem[] = props.problems.map((problem, index) => ({
+    key: `problem-${problem.id ?? index}`,
+    number: index + 1,
+    problem,
+  }))
+
+  if (props.layout.alignment === 'horizontal') {
+    // A row is one block, so a page never ends in the middle of a row.
+    for (let start = 0; start < items.length; start += PROBLEM_COLUMNS) {
+      const row = items.slice(start, start + PROBLEM_COLUMNS)
+      list.push({ kind: 'row', key: `row-${row.map((item) => item.key).join('+')}`, items: row })
+    }
+  } else {
+    for (const item of items) {
+      list.push({ kind: 'problem', key: item.key, number: item.number, problem: item.problem })
+    }
+  }
 
   return list
 })
@@ -151,10 +162,6 @@ onBeforeUnmount(() => {
             :title="title"
             :layout="layout"
           />
-
-          <p v-if="pageIndex === 0 && problems.length === 0" class="sheet__empty">
-            List je zatím prázdný. Úlohy přidáte tlačítkem „Přidat úlohy“.
-          </p>
         </article>
 
         <figcaption class="paper__caption">Strana {{ pageIndex + 1 }} z {{ pages.length }}</figcaption>

@@ -6,7 +6,6 @@ import AppNavbar from '../shared/ui/layout/Navbar.vue'
 const route = useRoute()
 const router = useRouter()
 
-
 const ready = ref(false)
 void router.isReady().then(() => {
   ready.value = true
@@ -14,6 +13,6 @@ void router.isReady().then(() => {
 </script>
 
 <template>
-  <AppNavbar v-if="ready && !route.meta.public" />
+  <AppNavbar v-if="ready && !route.meta.hideNavbar" />
   <RouterView />
 </template>

@@ -54,6 +54,16 @@ function close(returnFocus = false) {
   if (returnFocus) trigger.value?.focus()
 }
 
+// Esc closes the dropdown only. When the select sits in a <dialog>, the browser
+// would close the dialog too, so the default action has to be cancelled as well.
+function onEscape(event: KeyboardEvent) {
+  if (!open.value) return
+
+  event.stopPropagation()
+  event.preventDefault()
+  close(true)
+}
+
 watch(open, async (isOpen) => {
   if (!isOpen) return
 
@@ -71,7 +81,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown)
 </script>
 
 <template>
-  <div ref="root" class="select" @keydown.esc.stop="close(true)">
+  <div ref="root" class="select" @keydown.esc="onEscape">
     <button
       ref="trigger"
       type="button"

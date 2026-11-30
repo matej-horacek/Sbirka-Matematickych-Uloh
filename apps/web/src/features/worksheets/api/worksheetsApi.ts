@@ -33,7 +33,7 @@ function toListQuery(params: ListWorksheetsParams): string {
   return query.toString()
 }
 
-// Name, difficulty, chapters and tags are edited in the header. `language` is left
+// Name, difficulty, chapters and tags are edited in the settings window (name also in the header). `language` is left
 // out, which the API reads as "unchanged". Publicity and the page layout have no
 // API field yet, so they stay in the editor.
 function toCreatePayload(draft: WorksheetDraft): WorksheetCreate {
@@ -76,6 +76,7 @@ export function toWorksheetDraft(detail: WorksheetDetail): WorksheetDraft {
     id: detail.id,
     lockVersion: detail.lockVersion ?? null,
     name: detail.name,
+    author: detail.author,
     difficulty: detail.difficulty ?? null,
     chapters: [...detail.chapters],
     tags: [...detail.tags],

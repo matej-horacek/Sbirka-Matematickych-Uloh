@@ -14,5 +14,7 @@ export const worksheetRoutes: RouteRecordRaw[] = [
     name: 'worksheet-editor',
     component: () => import('./pages/WorksheetEditorPage.vue'),
     props: true,
+    // The editor has its own header, which takes the place of the site navbar.
+    meta: { hideNavbar: true },
   },
 ]

@@ -11,7 +11,7 @@ import { toWorksheetDraft, worksheetsApi } from '../api/worksheetsApi'
 import WorksheetAddProblemsModal from '../components/WorksheetAddProblemsModal.vue'
 import WorksheetEditorHeader from '../components/WorksheetEditorHeader.vue'
 import WorksheetPaper from '../components/WorksheetPaper.vue'
-import WorksheetSettingsPanel from '../components/WorksheetSettingsPanel.vue'
+import WorksheetProblemsPanel from '../components/WorksheetProblemsPanel.vue'
 import { createEmptyWorksheetDraft } from '../lib/createEmptyWorksheetDraft'
 import type { WorksheetDraft } from '../types'
 
@@ -45,9 +45,16 @@ async function loadWorksheet(id: string | undefined) {
   loadStatus.value = 'loading'
 
   try {
-    Object.assign(draft, toWorksheetDraft(await worksheetsApi.get(id)))
+    const detail = await worksheetsApi.get(id)
+
+    // The user may have gone to another worksheet while this one was loading.
+    if (id !== props.id) return
+
+    Object.assign(draft, toWorksheetDraft(detail))
     loadStatus.value = 'ready'
   } catch (error) {
+    if (id !== props.id) return
+
     loadStatus.value = 'error'
     loadError.value = error instanceof Error ? error.message : 'List se nepodařilo načíst.'
   }
@@ -56,8 +63,8 @@ async function loadWorksheet(id: string | undefined) {
 watch(() => props.id, (id) => void loadWorksheet(id), { immediate: true })
 
 // ---------- the sticky header ----------
-// The settings panel sticks right below the header, whatever height the header
-// has (it grows when its second row wraps on a narrow screen).
+// The header is the navbar of this page. The problems panel sticks right below
+// it, whatever height the header has (it grows when its second row wraps).
 
 const headerSlot = ref<HTMLElement | null>(null)
 const headerHeight = ref(0)
@@ -78,21 +85,6 @@ onMounted(() => {
 onBeforeUnmount(() => headerObserver?.disconnect())
 
 const rootStyle = computed(() => ({ '--ws-header-h': `${headerHeight.value}px` }))
-
-// ---------- okruhy and štítky on offer ----------
-// Taken from the user's own problems. The dropdown adds whatever the worksheet
-// already has, so nothing picked ever disappears from the list.
-
-function uniqueById<T extends { id: string }>(items: T[]): T[] {
-  return [...new Map(items.map((item) => [item.id, item])).values()]
-}
-
-const chapterOptions = computed(() =>
-  uniqueById(userProblems.problems.flatMap((problem) => problem.chapters)),
-)
-const tagOptions = computed(() =>
-  uniqueById(userProblems.problems.flatMap((problem) => problem.tags)),
-)
 
 // ---------- the worksheet content ----------
 
@@ -153,15 +145,11 @@ function cancel() {
     <div ref="headerSlot" class="ws-editor__header">
       <WorksheetEditorHeader
         v-model:name="draft.name"
-        v-model:chapters="draft.chapters"
-        v-model:tags="draft.tags"
-        v-model:difficulty="draft.difficulty"
-        v-model:public="draft.isPublic"
-        :chapter-options="chapterOptions"
-        :tag-options="tagOptions"
+        v-model:layout="draft.layout"
         :is-editing="isEditing"
         :is-saving="isSaving"
         :ready="loadStatus === 'ready'"
+        :page-count="pageCount"
         @add-problems="isPickerOpen = true"
         @save="save"
         @cancel="cancel"
@@ -186,11 +174,9 @@ function cancel() {
         />
       </section>
 
-      <aside class="ws-editor__panel" aria-label="Nastavení listu">
-        <WorksheetSettingsPanel
-          v-model:layout="draft.layout"
+      <aside class="ws-editor__panel" aria-label="Úlohy v listu">
+        <WorksheetProblemsPanel
           :problems="draft.problems"
-          :page-count="pageCount"
           @move="moveProblem"
           @remove="removeProblem"
         />
@@ -210,9 +196,8 @@ function cancel() {
 
 <style scoped>
 .ws-editor {
-  /* Point this at the height of the navbar if it stays on screen while scrolling,
-     so the header sticks below it and not under it. */
-  --ws-sticky-offset: var(--navbar-height, 0px);
+  /* The site navbar is hidden on this route (meta.hideNavbar), so the header
+     is the top of the page. Not var(--navbar-height): that would leave a gap. */
   --ws-canvas: #d8dee2;
 
   box-sizing: border-box;
@@ -221,7 +206,7 @@ function cancel() {
 
 .ws-editor__header {
   position: sticky;
-  top: var(--ws-sticky-offset);
+  top: 0;
   z-index: 20; /* above the paper, so the dropdowns open over it */
 }
 
@@ -249,15 +234,15 @@ function cancel() {
 
 .ws-editor__canvas {
   min-width: 0;
-  min-height: calc(100dvh - var(--ws-sticky-offset) - var(--ws-header-h, 0px));
+  min-height: calc(100dvh - var(--ws-header-h, 0px));
   padding: 1.5rem 0 4rem;
   background: var(--ws-canvas);
 }
 
 .ws-editor__panel {
   position: sticky;
-  top: calc(var(--ws-sticky-offset) + var(--ws-header-h, 0px));
-  max-height: calc(100dvh - var(--ws-sticky-offset) - var(--ws-header-h, 0px));
+  top: var(--ws-header-h, 0px);
+  max-height: calc(100dvh - var(--ws-header-h, 0px));
   overflow-y: auto;
   background: var(--color-surface);
   border-left: 1px solid var(--color-border);

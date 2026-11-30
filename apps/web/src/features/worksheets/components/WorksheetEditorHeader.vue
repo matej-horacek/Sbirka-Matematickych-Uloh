@@ -1,21 +1,19 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
 
-import type { ChapterRef, TagRef } from '@/features/editor/types'
+import type { WorksheetLayout } from '../types'
+import WorksheetLayoutBar from './WorksheetLayoutBar.vue'
 
-import { DIFFICULTY_LEVELS, difficultyLabel } from '../lib/worksheetOptions'
-import WorksheetOptionSelect from './WorksheetOptionSelect.vue'
-import WorksheetSwitch from './WorksheetSwitch.vue'
-
-// The bar right under the navbar: name and save on top, what the worksheet is
-// about (okruhy, štítky, obtížnost, publicita) and "Přidat úlohy" below.
+// The editor's own navbar (the site navbar is hidden on this page).
+// Top row: back to the list, name, cancel and save. (The other details of the
+// worksheet are set in the window on the /worksheets page.)
+// Bottom row: how the page is typeset, and "Přidat úlohy".
 defineProps<{
   isEditing: boolean
   isSaving: boolean
   /** False while the worksheet loads or when loading failed. */
   ready: boolean
-  chapterOptions: ChapterRef[]
-  tagOptions: TagRef[]
+  pageCount: number
 }>()
 
 const emit = defineEmits<{
@@ -25,15 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const name = defineModel<string>('name', { required: true })
-const chapters = defineModel<ChapterRef[]>('chapters', { required: true })
-const tags = defineModel<TagRef[]>('tags', { required: true })
-const difficulty = defineModel<number | null>('difficulty', { required: true })
-const isPublic = defineModel<boolean>('public', { required: true })
-
-// Clicking the chosen level again clears it.
-function pickDifficulty(level: number) {
-  difficulty.value = difficulty.value === level ? null : level
-}
+const layout = defineModel<WorksheetLayout>('layout', { required: true })
 </script>
 
 <template>
@@ -67,43 +57,8 @@ function pickDifficulty(level: number) {
       </div>
     </div>
 
-    <div class="bar__row bar__row--meta">
-      <WorksheetOptionSelect
-        v-model="chapters"
-        label="Okruhy"
-        :options="chapterOptions"
-        empty-text="Okruhy se nabízejí podle vašich úloh. Zatím žádné nemáte."
-      />
-
-      <WorksheetOptionSelect
-        v-model="tags"
-        label="Štítky"
-        :options="tagOptions"
-        empty-text="Štítky se nabízejí podle vašich úloh. Zatím žádné nemáte."
-      />
-
-      <div class="difficulty" role="radiogroup" aria-label="Obtížnost">
-        <span class="difficulty__label">Obtížnost</span>
-
-        <button
-          v-for="level in DIFFICULTY_LEVELS"
-          :key="level"
-          type="button"
-          role="radio"
-          class="difficulty__dot"
-          :class="{ 'difficulty__dot--on': difficulty !== null && level <= difficulty }"
-          :aria-checked="difficulty === level"
-          :aria-label="difficultyLabel(level)"
-          :title="difficultyLabel(level)"
-          @click="pickDifficulty(level)"
-        />
-
-        <span class="difficulty__value">{{ difficultyLabel(difficulty) }}</span>
-      </div>
-
-      <WorksheetSwitch v-model="isPublic">
-        {{ isPublic ? 'Veřejný' : 'Soukromý' }}
-      </WorksheetSwitch>
+    <div class="bar__row bar__row--layout">
+      <WorksheetLayoutBar v-model:layout="layout" :page-count="pageCount" />
 
       <button type="button" class="add-btn" :disabled="!ready" @click="emit('addProblems')">
         <span class="add-btn__icon" aria-hidden="true">
@@ -135,8 +90,7 @@ function pickDifficulty(level: number) {
   min-width: 0;
 }
 
-.bar__row--meta {
-  flex-wrap: wrap;
+.bar__row--layout {
   gap: 0.6rem 1.25rem;
 }
 
@@ -184,11 +138,15 @@ function pickDifficulty(level: number) {
 .bar__actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 
 /* ---------- buttons ---------- */
 .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
   padding: 0.5rem 1.1rem;
   color: var(--color-ink);
   background: var(--color-surface);
@@ -218,51 +176,10 @@ function pickDifficulty(level: number) {
   cursor: not-allowed;
 }
 
-/* ---------- difficulty ---------- */
-.difficulty {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.difficulty__label {
-  margin-right: 0.15rem;
-  font-weight: 700;
-}
-
-.difficulty__dot {
-  width: 1.05rem;
-  height: 1.05rem;
-  padding: 0;
-  background: var(--color-surface);
-  border: 2px solid var(--color-border-strong);
-  border-radius: 50%;
-  cursor: pointer;
-}
-
-.difficulty__dot:hover {
-  border-color: var(--color-primary);
-}
-
-.difficulty__dot--on {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-}
-
-.difficulty__dot:focus-visible {
-  outline: 2px solid var(--color-accent-ink);
-  outline-offset: 2px;
-}
-
-.difficulty__value {
-  min-width: 5.5rem;
-  color: var(--color-muted);
-  font-size: 0.9rem;
-}
-
 /* ---------- "Přidat úlohy": the one loud thing in the bar ---------- */
 .add-btn {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.6rem;
   margin-left: auto;

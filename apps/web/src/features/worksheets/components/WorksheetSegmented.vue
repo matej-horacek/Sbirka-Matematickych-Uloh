@@ -2,20 +2,24 @@
 import { useId } from 'vue'
 
 // A row of mutually exclusive choices (radio buttons styled as one pill).
+// `inline` puts the legend to the left of the pill instead of above it.
 defineProps<{
   legend: string
   options: { value: T; label: string }[]
+  inline?: boolean
 }>()
 
 const model = defineModel<T>({ required: true })
 
 // Radio buttons of one group share a name.
 const group = useId()
+const legendId = `${group}-legend`
 </script>
 
 <template>
-  <fieldset class="seg">
-    <legend class="seg__legend">{{ legend }}</legend>
+  <!-- A div, not a fieldset: a fieldset cannot lay its legend out in a row. -->
+  <div class="seg" :class="{ 'seg--inline': inline }" role="radiogroup" :aria-labelledby="legendId">
+    <span :id="legendId" class="seg__legend">{{ legend }}</span>
 
     <div class="seg__group">
       <label v-for="option in options" :key="option.value" class="seg__option">
@@ -30,22 +34,32 @@ const group = useId()
         <span class="seg__text">{{ option.label }}</span>
       </label>
     </div>
-  </fieldset>
+  </div>
 </template>
 
 <style scoped>
 .seg {
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 
 .seg__legend {
+  display: block;
   margin-bottom: 0.35rem;
-  padding: 0;
   font-size: 0.9rem;
   font-weight: 600;
+}
+
+.seg--inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.seg--inline .seg__legend {
+  flex: none;
+  margin-bottom: 0;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .seg__group {
@@ -75,11 +89,12 @@ const group = useId()
 
 .seg__text {
   display: block;
-  padding: 0.35rem 0.4rem;
+  padding: 0.35rem 0.8rem;
   color: var(--color-muted);
   font-size: 0.88rem;
   font-weight: 600;
   text-align: center;
+  white-space: nowrap;
   user-select: none;
 }
 

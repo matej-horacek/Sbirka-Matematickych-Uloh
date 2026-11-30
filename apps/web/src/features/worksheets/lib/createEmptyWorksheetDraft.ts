@@ -6,6 +6,7 @@ export function createEmptyWorksheetDraft(): WorksheetDraft {
     id: null,
     lockVersion: null,
     name: '',
+    author: null,
     difficulty: null,
     chapters: [],
     tags: [],

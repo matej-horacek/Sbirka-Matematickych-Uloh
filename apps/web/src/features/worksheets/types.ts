@@ -88,11 +88,17 @@ export interface ReorderItemRequest {
 // -----------------------------------------------------------------------------
 
 /** How the printed page looks. Editor-only for now: the API has no field for it. */
-export type PaperFont = 'serif' | 'sans'
 export type PaperSpacing = 'compact' | 'normal' | 'airy'
 
+/**
+ * Direction the problems of the sheet run in:
+ *   vertical   = one under another (1. then 2. then 3.)
+ *   horizontal = side by side, a row at a time (1. 2. 3., then 4. 5. 6. below)
+ * The parts of one problem (a), b), c)) always stay one under another.
+ */
+export type PaperAlignment = 'vertical' | 'horizontal'
+
 export interface WorksheetLayout {
-  fontFamily: PaperFont
   fontSizePt: number
   /** Space between two problems. */
   spacing: PaperSpacing
@@ -100,12 +106,16 @@ export interface WorksheetLayout {
   /** The "Jméno / Třída / Datum" line under the title. */
   showStudentLine: boolean
   numberProblems: boolean
+  /** Whether the problems run down the page or in rows. */
+  alignment: PaperAlignment
 }
 
 export interface WorksheetDraft {
   id: Sqid | null
   lockVersion: number | null
   name: string
+  /** Read-only: the API sets it. null = a worksheet that is not saved yet. */
+  author: UserRef | null
   difficulty: number | null
   chapters: ChapterRef[]
   tags: TagRef[]
