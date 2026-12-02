@@ -33,7 +33,7 @@ import {AssetsModule} from "./modules/assets/assets.module.js";
   // Guards run in this order: CSRF header first (also for login/register), then the access-cookie login.
   // Every route needs a login except those marked @Public() (the spec's global cookieAuth).
   providers: [
-    { provide: APP_GUARD, useClass: CsrfGuard },
+    // { provide: APP_GUARD, useClass: CsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
   ],
 })

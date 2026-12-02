@@ -18,7 +18,7 @@ export class PrismaAssetsRepository implements AssetsRepository {
     softDelete(id: number): Promise<void> {
         throw new Error("Method not implemented.");
     }
-    findMany(page: number, limit: number): Promise<{ rows: AssetRow[]; total: number; }> {
+    findMany(userId: number, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number; }> {
         throw new Error("Method not implemented.");
     }
 

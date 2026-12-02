@@ -18,11 +18,11 @@ export const ASSETS_REPOSITORY = Symbol('ASSETS_REPOSITORY');
 export interface AssetsRepository {
   /** The asset with this id, only if `userId` uploaded it; otherwise undefined (missing and foreign look the same). */
   findById(id: number, userId: number): Promise<AssetRow | undefined>;
-  /** Uploads an image to the storage and creates a record of it. **/
+  /** Creates the DB record of an asset. The file itself is written to storage by the service, not here. */
   insert(data: NewAsset): Promise<AssetRow>;
   /** Soft deletes an asset. It stays in the DB with deleted_at and in the storage. File will be deleted by a cleanup process if it is not used.**/
   softDelete(id: number): Promise<void>;
-  /** Fetches many assets with pagination **/
-  findMany(page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }>;
+  /** One page of the user's assets that are not soft-deleted, newest first. */
+  findMany(userId: number, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }>;
 
 }

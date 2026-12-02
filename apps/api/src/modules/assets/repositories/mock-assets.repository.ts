@@ -19,14 +19,14 @@ export class MockAssetsRepository implements AssetsRepository {
 
   async softDelete(id: number): Promise<void> {
     const now = new Date();
-    const row = this.db.assets.find((a) => a.uploadedBy === id);
+    const row = this.db.assets.find((a) => a.id === id);
     if (row) { row.deletedAt = now; }
   }
 
-  async findMany(page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }> {
+  async findMany(userId: number, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }> {
     const matching: AssetRow[] = this.db.assets
-      .filter((a) => a.id === page)
-      .sort();
+      .filter((a) => a.uploadedBy === userId && a.deletedAt === null)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     return { rows: matching.slice((page - 1) * limit, page * limit), total: matching.length };
   }
 }

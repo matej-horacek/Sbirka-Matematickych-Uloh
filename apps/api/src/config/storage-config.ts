@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { LocalDisk, type StorageModuleOptions } from '@nestjs/storage';
+import {fileURLToPath} from "node:url";
 
 /**
  * File storage settings, read from the environment on every call (so tests can change them):
@@ -17,8 +18,9 @@ export function storageConfig(): StorageConfig {
   if (!Number.isInteger(maxFileBytes) || maxFileBytes <= 0) {
     throw new Error('STORAGE_MAX_FILE_BYTES must be a positive whole number of bytes.');
   }
+  const API_ROOT = fileURLToPath(new URL('../../', import.meta.url)); // apps/api/
   return {
-    root: path.resolve(process.env.STORAGE_ROOT ?? 'storage'),
+    root: path.resolve(API_ROOT, process.env.STORAGE_ROOT ?? 'storage'),
     maxFileBytes,
   };
 }
@@ -33,6 +35,8 @@ export function createStorageOptions(): StorageModuleOptions {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Local file storage is not allowed in production; configure an S3/R2 disk.');
   }
+
+
   return {
     default: 'assets',
     disks: { assets: new LocalDisk({ root: storageConfig().root }) },
