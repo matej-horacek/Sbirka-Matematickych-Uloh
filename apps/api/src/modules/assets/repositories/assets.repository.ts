@@ -21,7 +21,10 @@ export interface AssetsRepository {
   /** Creates the DB record of an asset. The file itself is written to storage by the service, not here. */
   insert(data: NewAsset): Promise<AssetRow>;
   /** Soft deletes an asset. It stays in the DB with deleted_at and in the storage. File will be deleted by a cleanup process if it is not used.**/
-  softDelete(id: number): Promise<void>;
+  /** Only an asset `userId` uploaded. False when there was nothing to delete (missing, foreign or already deleted). */
+  softDelete(id: number, userId: number): Promise<boolean>;
+  /** Renames an asset `userId` uploaded. Undefined when there is no such asset (missing, foreign or deleted). */
+  rename(id: number, userId: number, name: string): Promise<AssetRow | undefined>;
   /** One page of the user's assets that are not soft-deleted, newest first. */
   findMany(userId: number, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }>;
 

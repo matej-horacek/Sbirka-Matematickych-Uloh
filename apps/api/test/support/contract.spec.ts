@@ -18,8 +18,8 @@ describe('Contract helper', () => {
     expect(c.findOperation('put', '/problems/abcde')).toBeUndefined();
   });
 
-  it('knows all 29 operations', () => {
-    expect(new Set(c.operationIds()).size).toBe(29);
+  it('knows all 41 operations', () => {
+    expect(new Set(c.operationIds()).size).toBe(41);
   });
 
   it('accepts a valid body', () => {
@@ -95,6 +95,18 @@ describe('Contract helper', () => {
     expect(
       c.check('delete', '/problems/abcde', { status: 204, headers: json, body: { a: 1 }, text: '{"a":1}' })[0],
     ).toMatch(/declares no body/);
+  });
+
+  it('accepts any non-empty body for a binary file, and rejects an empty one', () => {
+    const png = { 'content-type': 'image/png' };
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    expect(c.check('get', '/assets/abcde/content', { status: 200, headers: png, body: bytes })).toEqual([]);
+    expect(
+      c.check('get', '/assets/abcde/content', { status: 200, headers: png, body: Buffer.alloc(0), text: '' })[0],
+    ).toMatch(/body is empty/);
+    expect(
+      c.check('get', '/assets/abcde/content', { status: 200, headers: { 'content-type': 'image/gif' }, body: bytes })[0],
+    ).toMatch(/content type "image\/gif" is not declared/);
   });
 
   it('reports a request that is not in the spec', () => {

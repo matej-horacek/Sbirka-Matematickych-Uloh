@@ -11,6 +11,8 @@ const TITLES: Record<number, string> = {
   404: 'Not Found',
   409: 'Conflict',
   412: 'Precondition Failed',
+  413: 'Content Too Large',
+  415: 'Unsupported Media Type',
   500: 'Internal Server Error',
   501: 'Not Implemented',
 };
@@ -20,6 +22,8 @@ const CODE_BY_STATUS: Partial<Record<number, ErrorCode>> = {
   401: ErrorCode.UNAUTHENTICATED,
   403: ErrorCode.FORBIDDEN,
   404: ErrorCode.NOT_FOUND,
+  413: ErrorCode.FILE_TOO_LARGE,
+  415: ErrorCode.UNSUPPORTED_MEDIA_TYPE,
 };
 
 /** Every error leaves the API as `application/problem+json` (RFC 9457). */

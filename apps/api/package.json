@@ -29,6 +29,7 @@
     "@scalar/nestjs-api-reference": "^1.2.35",
     "argon2": "^0.45.2",
     "cookie-parser": "^1.4.7",
+    "file-type": "^22.3.0",
     "jose": "^6.2.16",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",

@@ -84,6 +84,9 @@ importers:
       cookie-parser:
         specifier: ^1.4.7
         version: 1.4.7
+      file-type:
+        specifier: ^22.3.0
+        version: 22.3.0
       jose:
         specifier: ^6.2.16
         version: 6.2.16

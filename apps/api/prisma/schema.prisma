@@ -20,6 +20,7 @@ datasource db {
 model asset {
   id             Int             @id @default(autoincrement())
   storage_key    String          @unique
+  name           String          @db.VarChar(200)
   type           asset_type
   mime_type      String          @db.VarChar(100)
   size_bytes     Int
