@@ -1,3 +1,7 @@
+# Dev stack.
+#   docker compose -f docker-compose.dev.yml up -d                  only Postgres (then `pnpm dev` on the host)
+#   docker compose -f docker-compose.dev.yml --profile api up -d --build   Postgres + the API in a container
+# Do not run both the container API and `pnpm dev:api` at once: both use port 3000.
 services:
   db:
     image: postgres:16
@@ -7,5 +11,31 @@ services:
       POSTGRES_DB: sbirka
     ports: ["5434:5432"]
     volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d sbirka"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    profiles: [api]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATA_SOURCE: prisma
+      # Inside the compose network Postgres is "db" on its own port 5432 (5434 is only the host mapping).
+      DATABASE_URL: postgresql://app:app@db:5432/sbirka
+      STORAGE_ROOT: /data/storage
+    ports: ["3000:3000"]
+    volumes: [assets:/data/storage]
+    # Migrations need the database, so they run at start, not at build time.
+    command: ["sh", "-c", "pnpm exec prisma migrate deploy && node dist/main"]
+
 volumes:
   dbdata:
+  assets:
