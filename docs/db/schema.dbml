@@ -13,6 +13,7 @@ Table asset {
   uploaded_by Int [not null]
   source_id Int [unique]
   created_at DateTime [default: `now()`, not null]
+  deleted_at DateTime
 
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
