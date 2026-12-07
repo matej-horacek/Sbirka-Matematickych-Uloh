@@ -189,6 +189,10 @@ export class Contract {
       ];
     }
     if (!media.schema) return [];
+    // A file (image bytes): there is no JSON to validate, only that something came back.
+    if (media.schema.type === 'string' && media.schema.format === 'binary') {
+      return hasBody ? [] : [`${label}: the spec declares a ${contentType} file, but the body is empty`];
+    }
     const validate = this.validator([...responsePath, 'content', contentType, 'schema']);
     if (validate(res.body)) return [];
     return (validate.errors ?? []).map((e) => {

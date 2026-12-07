@@ -22,6 +22,10 @@ info:
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 3.4.0 (2026-12-04): image names. `Asset.name` (required); optional multipart field `name` on
+      POST /assets (default: the uploaded file's name without its extension); new PATCH /assets/{id}
+      to rename. GET /assets is implemented (no longer planned).
+
     - 3.3.0 (2026-11-27): planned image endpoints, documented but not implemented. GET /assets
       (your library), DELETE /assets/{id}, and POST/PATCH/DELETE /problems/{id}/attachments[/{assetId}]
       and /worksheets/{id}/attachments[/{assetId}] (private problems and worksheets only until D-25).
@@ -54,7 +58,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 3.3.0
+  version: 3.4.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -1588,11 +1592,9 @@ paths:
     get:
       summary: List your images
       operationId: listAssets
-      x-status: planned
       tags:
         - Assets
       description: |
-        **Planned, not implemented yet.**
         Who: any logged-in teacher. Returns only your own library, newest first. Deleted images are left out.
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -1620,8 +1622,10 @@ paths:
         Allowed types: PNG, JPEG, WebP. The type is read from the file's bytes, not from its
         name or the declared Content-Type. SVG is refused (it can carry script).
         Size limit is set by the server (default 5 MiB).
-        Codes: 400 VALIDATION_FAILED (no file, more than one file, or another field);
-        413 FILE_TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE.
+        Optional field `name`: the image's name in your library. Missing = the uploaded file's name
+        without its extension ("triangle.png" → "triangle"), or "image" when the file has no name.
+        Codes: 400 VALIDATION_FAILED (no file, more than one file, a field other than `file` and `name`,
+        or an empty or too long name); 413 FILE_TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE.
       requestBody:
         required: true
         content:
@@ -1640,6 +1644,7 @@ paths:
                 $ref: '#/components/schemas/Asset'
               example: &assetExample
                 id: m4Pq7
+                name: triangle
                 mimeType: image/png
                 sizeBytes: 48213
                 createdAt: '2026-11-27T18:40:00Z'
@@ -1671,6 +1676,38 @@ paths:
               schema:
                 $ref: '#/components/schemas/Asset'
               example: *assetExample
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      summary: Rename an image
+      operationId: updateAsset
+      tags:
+        - Assets
+      description: |
+        Who: the uploader only. Otherwise 404.
+        Only the name can change; the file itself never does (upload a new image instead).
+        Codes: 400 VALIDATION_FAILED (empty or too long name, another field); 404 NOT_FOUND.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetPatch'
+            example:
+              name: Right triangle
+      responses:
+        '200':
+          description: Renamed. Returns the image's details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -2312,11 +2349,26 @@ components:
           type: string
           format: binary
           description: The image file. Exactly one.
+        name:
+          $ref: '#/components/schemas/AssetName'
+    AssetName:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: The image's name in your library. Leading and trailing spaces are removed.
+      example: triangle
+    AssetPatch:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: {$ref: '#/components/schemas/AssetName'}
     Asset:
       type: object
-      required: [id, mimeType, sizeBytes, createdAt, contentUrl]
+      required: [id, name, mimeType, sizeBytes, createdAt, contentUrl]
       properties:
         id: {$ref: '#/components/schemas/Sqid'}
+        name: {$ref: '#/components/schemas/AssetName'}
         mimeType:
           type: string
           enum: [image/png, image/jpeg, image/webp]

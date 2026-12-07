@@ -38,4 +38,13 @@ export class ApiError extends HttpException {
   static conflict(code: ErrorCode, detail: string) {
     return new ApiError(HttpStatus.CONFLICT, code, detail);
   }
+
+  static unsupportedMediaType(detail: string) {
+    return new ApiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ErrorCode.UNSUPPORTED_MEDIA_TYPE, detail);
+  }
+
+  static fileTooLarge(detail: string) {
+    return new ApiError(HttpStatus.PAYLOAD_TOO_LARGE, ErrorCode.FILE_TOO_LARGE, detail);
+  }
+
 }

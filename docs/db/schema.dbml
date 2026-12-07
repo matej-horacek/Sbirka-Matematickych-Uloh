@@ -5,6 +5,7 @@
 Table asset {
   id Int [pk, increment]
   storage_key String [unique, not null]
+  name String [not null]
   type asset_type [not null]
   mime_type String [not null]
   size_bytes Int [not null]
@@ -13,6 +14,7 @@ Table asset {
   uploaded_by Int [not null]
   source_id Int [unique]
   created_at DateTime [default: `now()`, not null]
+  deleted_at DateTime
 
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
