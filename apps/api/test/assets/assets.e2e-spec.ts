@@ -11,10 +11,11 @@ import { expectError, ids } from '../support/expect.js';
 import { malformedIds, unknownId } from '../support/seed.js';
 
 // Images: uploadAsset POST /assets, listAssets GET /assets, getAsset GET /assets/{id},
-// updateAsset PATCH /assets/{id}, getAssetContent GET /assets/{id}/content.
+// updateAsset PATCH /assets/{id}, deleteAsset DELETE /assets/{id}, getAssetContent GET /assets/{id}/content.
 // Spec: any logged-in teacher uploads into their own library; everything else is uploader-only, 404 otherwise.
 // Type is read from the bytes (PNG, JPEG, WebP), size limit from STORAGE_MAX_FILE_BYTES.
-// Not tested here: deleteAsset (planned, not implemented); the orphan-file cleanup when the DB insert fails
+// deleteAsset is a plain soft delete for now: removing the image from problems and worksheets comes with attachments.
+// Not tested here: the orphan-file cleanup when the DB insert fails
 // (no way to make the insert fail through the API).
 
 // The size limit is read when the controller file loads, so it has to be set before any import runs.
@@ -385,6 +386,50 @@ describe('Assets (images)', () => {
     it('401 UNAUTHENTICATED without a token', async () => {
       const a = await uploaded();
       expectError(await ctx().api.patch(`/assets/${a.id}`, { name: 'x' }), 401, 'UNAUTHENTICATED');
+    });
+  });
+
+  describe('deleteAsset DELETE /assets/{id}', () => {
+    it('204: the image leaves detail, content and the list; the file stays on the disk', async () => {
+      const { api } = ctx();
+      const a = await uploaded();
+      const files = await storedFiles();
+      const res = await api.as('eva').delete(`/assets/${a.id}`).expect(204);
+      expect(res.text).toBe('');
+      expectError(await api.as('eva').get(`/assets/${a.id}`), 404, 'NOT_FOUND');
+      expectError(await content(a.id), 404, 'NOT_FOUND');
+      const list = await api.as('eva').get('/assets?limit=100').expect(200);
+      expect(ids(list.body.items)).not.toContain(a.id);
+      expect(await storedFiles()).toEqual(files);
+    });
+
+    it('404 NOT_FOUND the second time (already deleted)', async () => {
+      const { api } = ctx();
+      const a = await uploaded();
+      await api.as('eva').delete(`/assets/${a.id}`).expect(204);
+      expectError(await api.as('eva').delete(`/assets/${a.id}`), 404, 'NOT_FOUND');
+    });
+
+    it('404 NOT_FOUND for another teacher’s image; the image stays', async () => {
+      const { api } = ctx();
+      const a = await uploaded({ who: 'eva' });
+      expectError(await api.as('jan').delete(`/assets/${a.id}`), 404, 'NOT_FOUND');
+      await api.as('eva').get(`/assets/${a.id}`).expect(200);
+    });
+
+    it('404 for an unknown id', async () => {
+      expectError(await ctx().api.as('eva').delete(`/assets/${unknownId}`), 404, 'NOT_FOUND');
+    });
+
+    it.each(malformedIds)('404 (never 500) for the malformed id "%s"', async (bad) => {
+      expectError(await ctx().api.as('eva').delete(`/assets/${encodeURIComponent(bad)}`), 404, 'NOT_FOUND');
+    });
+
+    it('401 UNAUTHENTICATED without a token; the image stays', async () => {
+      const { api } = ctx();
+      const a = await uploaded();
+      expectError(await api.delete(`/assets/${a.id}`), 401, 'UNAUTHENTICATED');
+      await api.as('eva').get(`/assets/${a.id}`).expect(200);
     });
   });
 

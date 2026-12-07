@@ -73,6 +73,14 @@ export class AssetsService {
   }
 
   /**
+   * DELETE /assets/{id}: soft delete (deleted_at); uploader only, anyone else gets 404.
+   * The file stays on the disk for a later cleanup. Attachments are not handled yet.
+   */
+  async delete(user: CurrentUserData, id: number): Promise<void> {
+    if (!(await this.repo.softDelete(id, user.id))) throw ApiError.notFound();
+  }
+
+  /**
    * GET /assets/{id}/content. Same access rule as get(). A stored file never changes, so its sha256
    * is a stable ETag: when the browser already has it (If-None-Match), the file is not opened at all.
    */

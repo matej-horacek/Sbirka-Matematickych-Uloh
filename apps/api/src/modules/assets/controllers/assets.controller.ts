@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Headers,
   Param,
   Patch,
@@ -84,6 +86,13 @@ export class AssetsController {
     return this.assets.rename(user, id, body);
   }
 
+  /** deleteAsset – soft delete; uploader only, otherwise 404. 204 with no body. */
+  @Delete(':id')
+  @HttpCode(204)
+  async delete(@CurrentUser() user: CurrentUserData, @Param('id', ParseIdPipe) id: number): Promise<void> {
+    await this.assets.delete(user, id);
+  }
+
   /** getAssetContent – the image bytes for <img src>. 304 when the browser's cached copy (ETag) is still valid. */
   @Get(':id/content')
   async content(
@@ -109,4 +118,6 @@ export class AssetsController {
       disposition: `${query.download ? 'attachment' : 'inline'}; filename="${result.filename}"`,
     });
   }
+
+
 }
