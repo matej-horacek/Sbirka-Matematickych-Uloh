@@ -1,49 +1,25 @@
 // -----------------------------------------------------------------------------
 // Editor-only content model
 // -----------------------------------------------------------------------------
-// These blocks are used by the Vue editor. They are NOT the backend wire format:
-// the API stores `assignment` and `result` as Markdown/LaTeX strings.
+// The editor works with ONE Markdown + KaTeX string per problem and per
+// subproblem (there are no content blocks any more). Formulas are `$...$` /
+// `$$...$$`; images and GeoGebra graphs are pointers to uploaded images:
+//
+//     ![Alt text|width|align](img:<id>)
+//
+// The backend stores exactly this string in `assignment` / `result`.
 
-export type BlockId = string
 export type MathInputMode = 'mathlive' | 'katex'
-
-export interface TextBlock {
-  id: BlockId
-  type: 'text'
-  markdown: string
-}
-
-export interface MathBlock {
-  id: BlockId
-  type: 'math'
-  latex: string
-  /** UI preference only; it is not sent to the backend. */
-  inputMode?: MathInputMode
-}
-
-export interface ImageBlock {
-  id: BlockId
-  type: 'image'
-  assetId: number
-  alt?: string
-}
-
-export interface GeoGebraBlock {
-  id: BlockId
-  type: 'geogebra'
-  assetId: number
-  previewAssetId: number
-}
-
-export type Block = TextBlock | MathBlock | ImageBlock | GeoGebraBlock
 
 // Fields shared by a main problem and by each subproblem.
 export interface ProblemContentDraft {
   id: Sqid | null
   lockVersion: number | null
   name: string
-  assignment: Block[]
-  solution: Block[] | null
+  /** The assignment: Markdown + KaTeX with `img:<id>` image pointers. Sent as `assignment`. */
+  markdown: string
+  /** The result, also Markdown. Sent as `result` (never for a set parent). */
+  solution: string | null
   difficulty: number | null
   /** ISO language code, e.g. "cs". The backend does not use a numeric languageId. */
   language: string | null
@@ -63,8 +39,8 @@ export interface SubproblemDraft extends ProblemContentDraft {
   key: string
 }
 
-// The editor's working copy. `problemsApi` serializes block arrays into the
-// backend's string fields before sending them.
+// The editor's working copy. `problemsApi` maps it onto the backend's fields
+// (`markdown` -> `assignment`, `solution` -> `result`).
 export interface ProblemEditorDraft extends ProblemContentDraft {
   /** Ordered children of the set. Empty = a standalone problem. */
   subproblems: SubproblemDraft[]
@@ -75,12 +51,25 @@ export type ProblemDraft = ProblemEditorDraft
 
 export type EditorTab = 'assignment' | 'solution'
 
+/** What the A4 worksheet assembler needs from a problem. */
+export type WorksheetProblem = Pick<ProblemContentDraft, 'markdown'>
+
 // -----------------------------------------------------------------------------
 // Backend API contract (api-backend-clean/openapi.yaml)
 // -----------------------------------------------------------------------------
 
 /** Encoded backend ID (Sqid). IDs are opaque strings, never numbers. */
 export type Sqid = string
+
+/** An uploaded image (POST /assets -> 201). Its `id` is what `img:<id>` in the Markdown points to. */
+export interface Asset {
+  id: Sqid
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+  sizeBytes: number
+  createdAt: string
+  /** Built by the server, e.g. /api/v1/assets/m4Pq7/content. */
+  contentUrl: string
+}
 
 export type ProblemScope = 'mine' | 'public'
 export type ProblemStatus = 'PRIVATE' | 'REVIEWING' | 'PUBLISHED' | 'WITHDRAWN' | 'BLOCKED'

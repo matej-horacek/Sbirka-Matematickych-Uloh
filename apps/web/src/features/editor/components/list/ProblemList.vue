@@ -52,7 +52,7 @@ function editProblem(id: Sqid | null) {
       v-for="problem in problems"
       :key="problem.id ?? problem.name"
       :title="problem.name || 'Bez názvu'"
-      :blocks="problem.assignment"
+      :markdown="problem.markdown"
       :subproblems="problem.subproblems"
       :chapters="problem.chapters"
       :tags="problem.tags"

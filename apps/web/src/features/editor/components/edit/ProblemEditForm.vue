@@ -2,8 +2,8 @@
 import { subproblemLabel } from '../../lib/subproblemLabel'
 import { useEditorStore } from '../../stores/editorStore'
 
-import BlockListEditor from './BlockListEditor.vue'
 import CategoryPicker from './CategoryPicker.vue'
+import MarkdownProblemEditor from './MarkdownProblemEditor.vue'
 
 const editorStore = useEditorStore()
 
@@ -38,16 +38,18 @@ function removeSubproblem(key: string, isSaved: boolean) {
     <section class="assignment-section">
       <h3 class="section-title">Zadání</h3>
 
-      <BlockListEditor
-        :model-value="editorStore.problem.assignment"
-        @update:model-value="editorStore.setAssignment($event)"
+      <!-- Ready to type: no "+ Text" click needed. -->
+      <MarkdownProblemEditor
+        :model-value="editorStore.problem.markdown"
+        label="Zadání"
+        @update:model-value="editorStore.setMarkdown($event)"
       >
         <template #toolbar>
           <button type="button" @click="editorStore.addSubproblem()">
             + Přidat podúlohu
           </button>
         </template>
-      </BlockListEditor>
+      </MarkdownProblemEditor>
     </section>
 
     <section
@@ -104,9 +106,10 @@ function removeSubproblem(key: string, isSaved: boolean) {
         </header>
 
         <!-- Sets cannot be nested: no "Přidat podúlohu" inside a subproblem. -->
-        <BlockListEditor
-          :model-value="sub.assignment"
-          @update:model-value="editorStore.setSubproblemAssignment(sub.key, $event)"
+        <MarkdownProblemEditor
+          :model-value="sub.markdown"
+          :label="`Podúloha ${subproblemLabel(index)}`"
+          @update:model-value="editorStore.setSubproblemMarkdown(sub.key, $event)"
         />
       </article>
 

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { subproblemLabel } from '../../lib/subproblemLabel'
-import type { Block, ChapterRef, SubproblemDraft, TagRef } from '../../types'
+import type { ChapterRef, SubproblemDraft, TagRef } from '../../types'
 import ProblemContentPreview from './ProblemContentPreview.vue'
 
 defineProps<{
   title: string
-  blocks: Block[]
+  /** The assignment: Markdown + KaTeX. */
+  markdown: string
   /** Subproblems (children of the set) shown below the main assignment. */
   subproblems?: SubproblemDraft[]
   /** Chapters and tags are shown as small labels under the content. */
@@ -31,12 +32,12 @@ defineProps<{
     </header>
 
     <ProblemContentPreview
-      v-if="blocks.length"
-      :blocks="blocks"
+      v-if="markdown.trim()"
+      :markdown="markdown"
     />
 
     <p v-else class="problem-card__empty">
-      Zadání zatím neobsahuje žádné bloky.
+      Zadání je zatím prázdné.
     </p>
 
     <ol v-if="subproblems?.length" class="problem-card__subs">
@@ -47,7 +48,7 @@ defineProps<{
       >
         <span class="problem-card__sub-label">{{ subproblemLabel(index) }}</span>
 
-        <ProblemContentPreview :blocks="sub.assignment" />
+        <ProblemContentPreview :markdown="sub.markdown" />
       </li>
     </ol>
 
@@ -175,7 +176,7 @@ defineProps<{
 
 .problem-card__sub-label {
   flex-shrink: 0;
-  font-weight: 4  00;
+  font-weight: 400;
 }
 
 .problem-card__empty {

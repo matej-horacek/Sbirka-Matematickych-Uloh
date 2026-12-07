@@ -10,7 +10,6 @@ import { useProblemFilters } from '../composables/useProblemFilters'
 import { useEditorStore } from '../stores/editorStore'
 import { useUserProblemsStore } from '../stores/userProblems'
 
-import { blocksToMarkdown } from '../lib/blocksToMarkdown'
 import { cloneDraft } from '../lib/cloneDraft'
 import { createEmptyProblemDraft } from '../lib/createEmptyProblemDraft'
 
@@ -49,10 +48,7 @@ const problems = computed(() => {
 
   return filteredProblems.value.filter((problem) => {
     const name = problem.name?.toLowerCase() ?? ''
-    const assignment = [
-      blocksToMarkdown(problem.assignment),
-      ...problem.subproblems.map((sub) => blocksToMarkdown(sub.assignment)),
-    ]
+    const assignment = [problem.markdown, ...problem.subproblems.map((sub) => sub.markdown)]
       .join('\n')
       .toLowerCase()
 
@@ -276,7 +272,7 @@ async function deleteProblem(id: Sqid) {
           v-for="problem in problems"
           :key="problem.id ?? problem.name"
           :title="problem.name || 'Bez názvu'"
-          :blocks="problem.assignment"
+          :markdown="problem.markdown"
           :subproblems="problem.subproblems"
           :chapters="problem.chapters"
           :tags="problem.tags"
@@ -332,7 +328,7 @@ async function deleteProblem(id: Sqid) {
         />
       </div>
 
-      <!-- Assignment and solution editor -->
+      <!-- Assignment editor (Markdown + KaTeX) and subproblems -->
       <ProblemEditForm />
 
       <!-- Validation errors -->
