@@ -22,6 +22,7 @@ interface GgbApi {
   ): string
   getXML(): string
   getObjectNumber(): number
+  setSize?(width: number, height: number): void
   remove?(): void
 }
 
@@ -81,11 +82,18 @@ export function useGeoGebra() {
   const error = ref<string | null>(null)
 
   let api: GgbApi | null = null
+  let size = { width: 800, height: 600 }
   // Guards against an applet that finishes loading after the dialog was closed.
   let generation = 0
 
-  async function mount(container: HTMLElement) {
+  function resize(width: number, height: number) {
+    size = { width: Math.floor(width), height: Math.floor(height) }
+    api?.setSize?.(size.width, size.height)
+  }
+
+  async function mount(container: HTMLElement, width: number, height: number) {
     destroy()
+    resize(width, height)
 
     const current = ++generation
     loading.value = true
@@ -104,8 +112,8 @@ export function useGeoGebra() {
 
       const params = {
         appName: 'graphing',
-        width: Math.max(480, Math.floor(container.clientWidth)),
-        height: 460,
+        width: size.width,
+        height: size.height,
         showToolBar: true,
         showAlgebraInput: true,
         showMenuBar: false,
@@ -119,6 +127,8 @@ export function useGeoGebra() {
           }
 
           api = loaded
+          // The window may have changed while the applet was loading.
+          api.setSize?.(size.width, size.height)
           ready.value = true
           loading.value = false
         },
@@ -165,5 +175,5 @@ export function useGeoGebra() {
     loading.value = false
   }
 
-  return { loading, ready, error, mount, exportPng, destroy }
+  return { loading, ready, error, mount, resize, exportPng, destroy }
 }

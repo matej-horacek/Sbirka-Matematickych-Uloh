@@ -11,6 +11,7 @@ import { createEmptyWorksheetDraft } from '../lib/createEmptyWorksheetDraft'
 import type { WorksheetDetail, WorksheetDraft } from '../types'
 import WorksheetDifficultyPicker from './WorksheetDifficultyPicker.vue'
 import WorksheetOptionSelect from './WorksheetOptionSelect.vue'
+import WorksheetPaper from './WorksheetPaper.vue'
 import WorksheetSwitch from './WorksheetSwitch.vue'
 
 // The window on the /worksheets page: the details of one worksheet (or of a new
@@ -74,6 +75,19 @@ const chapterOptions = computed(() =>
 const tagOptions = computed(() =>
   uniqueById(userProblems.problems.flatMap((problem) => problem.tags)),
 )
+
+// ---------- preview ----------
+// The same A4 sheet the editor shows, scaled down to the width of the left column.
+
+const pageCount = ref(1)
+
+// 1 strana, 2-4 strany, 5+ stran
+const previewCaption = computed(() => {
+  if (draft.problems.length === 0) return 'Zatím bez úloh'
+  if (pageCount.value === 1) return '1 strana'
+  if (pageCount.value <= 4) return `${pageCount.value} strany`
+  return `${pageCount.value} stran`
+})
 
 // ---------- loading ----------
 
@@ -229,86 +243,105 @@ async function submit(after: 'close' | 'edit') {
         </button>
       </header>
 
-      <p v-if="status === 'loading'" class="modal__hint">Načítám list...</p>
+      <div class="modal__content">
+        <p v-if="status === 'loading'" class="modal__hint">Načítám list...</p>
 
-      <p v-else-if="status === 'error'" class="modal__hint" role="alert">{{ error }}</p>
+        <p v-else-if="status === 'error'" class="modal__hint" role="alert">{{ error }}</p>
 
-      <div v-else class="modal__body">
-        <label class="field">
-          <span class="field__label">Název listu</span>
-          <input
-            v-model="draft.name"
-            class="field__input"
-            type="text"
-            maxlength="255"
-            placeholder="Např. Kvadratické rovnice – opakování"
-            autocomplete="off"
-            autofocus
-            @keydown.enter.prevent="submit('edit')"
-          />
-        </label>
+        <div v-else class="modal__body">
+          <aside class="preview" aria-label="Náhled listu">
+            <!-- Absolutely placed, so a long worksheet scrolls here and does not stretch the window. -->
+            <div class="preview__scroll" tabindex="0">
+              <!-- Only while open: a closed dialog has no size to measure. -->
+              <WorksheetPaper
+                v-if="open"
+                :title="draft.name"
+                :problems="draft.problems"
+                :layout="draft.layout"
+                :gutter="12"
+                @page-count="pageCount = $event"
+              />
+            </div>
 
-        <div class="field">
-          <span class="field__label">Autor</span>
-          <span class="field__static">{{ authorLabel }}</span>
-        </div>
+            <p class="preview__caption">{{ previewCaption }}</p>
+          </aside>
 
-        <div class="field">
-          <span class="field__label">Okruhy a štítky</span>
+          <div class="modal__fields">
+            <label class="field">
+              <span class="field__label">Název listu</span>
+              <input
+                v-model="draft.name"
+                class="field__input"
+                type="text"
+                maxlength="255"
+                placeholder="Např. Kvadratické rovnice – opakování"
+                autocomplete="off"
+                autofocus
+                @keydown.enter.prevent="submit('edit')"
+              />
+            </label>
 
-          <div class="field__row">
-            <WorksheetOptionSelect
-              v-model="draft.chapters"
-              label="Okruhy"
-              :options="chapterOptions"
-              empty-text="Okruhy se nabízejí podle vašich úloh. Zatím žádné nemáte."
-            />
+            <div class="field">
+              <span class="field__label">Autor</span>
+              <span class="field__static">{{ authorLabel }}</span>
+            </div>
 
-            <WorksheetOptionSelect
-              v-model="draft.tags"
-              label="Štítky"
-              :options="tagOptions"
-              empty-text="Štítky se nabízejí podle vašich úloh. Zatím žádné nemáte."
-            />
-          </div>
-        </div>
+            <div class="field">
+              <span class="field__label">Okruhy a štítky</span>
 
-        <div class="field">
-          <span class="field__label">Obtížnost</span>
-          <WorksheetDifficultyPicker v-model="draft.difficulty" />
-        </div>
+              <div class="field__row">
+                <WorksheetOptionSelect
+                  v-model="draft.chapters"
+                  label="Okruhy"
+                  :options="chapterOptions"
+                  empty-text="Okruhy se nabízejí podle vašich úloh. Zatím žádné nemáte."
+                />
 
-        <div class="field">
-          <span class="field__label">Viditelnost</span>
+                <WorksheetOptionSelect
+                  v-model="draft.tags"
+                  label="Štítky"
+                  :options="tagOptions"
+                  empty-text="Štítky se nabízejí podle vašich úloh. Zatím žádné nemáte."
+                />
+              </div>
+            </div>
 
-          <WorksheetSwitch v-model="draft.isPublic">
-            {{ draft.isPublic ? 'Veřejný' : 'Soukromý' }}
-          </WorksheetSwitch>
-        </div>
+            <div class="field__pair">
+              <div class="field">
+                <span class="field__label">Obtížnost</span>
+                <WorksheetDifficultyPicker v-model="draft.difficulty" />
+              </div>
 
-        <div class="field">
-          <span class="field__label">Sdílení</span>
+              <div class="field">
+                <span class="field__label">Viditelnost</span>
 
-          <div class="field__row">
-            <!-- PLACEHOLDER: sharing is not finished. Wire the click up when it is. -->
-            <button type="button" class="share" @click="shareHint = true">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="3.5" r="1.8" />
-                <circle cx="4" cy="8" r="1.8" />
-                <circle cx="12" cy="12.5" r="1.8" />
-                <path d="M5.7 7.1l4.6-2.7M5.7 8.9l4.6 2.7" />
-              </svg>
-              Sdílet list
-            </button>
-
-            <span v-if="shareHint" class="share__hint" role="status">
-              Sdílení zatím připravujeme.
-            </span>
+                <WorksheetSwitch v-model="draft.isPublic">
+                  {{ draft.isPublic ? 'Veřejný' : 'Soukromý' }}
+                </WorksheetSwitch>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       <footer class="modal__footer">
+        <div v-if="status === 'ready'" class="modal__share">
+          <!-- PLACEHOLDER: sharing is not finished. Wire the click up when it is. -->
+          <button type="button" class="btn share" @click="shareHint = true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="3.5" r="1.8" />
+              <circle cx="4" cy="8" r="1.8" />
+              <circle cx="12" cy="12.5" r="1.8" />
+              <path d="M5.7 7.1l4.6-2.7M5.7 8.9l4.6 2.7" />
+            </svg>
+            Sdílet list
+          </button>
+
+          <span v-if="shareHint" class="share__hint" role="status">
+            Sdílení zatím připravujeme.
+          </span>
+        </div>
+
         <p v-if="status === 'ready' && error" class="modal__error" role="alert">{{ error }}</p>
 
         <div class="modal__actions">
@@ -332,7 +365,7 @@ async function submit(after: 'close' | 'edit') {
 
 <style scoped>
 .modal {
-  width: min(36rem, calc(100vw - 2rem));
+  width: min(60rem, calc(100vw - 2rem));
   padding: 0;
   /* The dropdowns of okruhy and štítky open over the edge of the box, not inside a scroll area. */
   overflow: visible;
@@ -373,6 +406,7 @@ async function submit(after: 'close' | 'edit') {
 }
 
 .modal__footer {
+  flex-wrap: wrap;
   border-top: 1px solid var(--color-border);
 }
 
@@ -389,6 +423,13 @@ async function submit(after: 'close' | 'edit') {
   background: var(--color-tint);
 }
 
+/* Same height while loading and when loaded, so the window does not jump. */
+.modal__content {
+  display: flex;
+  flex-direction: column;
+  min-height: min(30rem, calc(100dvh - 11rem));
+}
+
 .modal__hint {
   margin: 0;
   padding: 1.5rem;
@@ -396,17 +437,84 @@ async function submit(after: 'close' | 'edit') {
 }
 
 .modal__body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: 20rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.modal__fields {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
+  min-height: 0;
   padding: 1.25rem 1.5rem 1.5rem;
 }
 
-/* Only a short screen scrolls the body; otherwise a scroll area would clip or
+/* Only a short screen scrolls the fields; otherwise a scroll area would clip or
    stretch around the dropdowns that open over it. */
 @media (max-height: 42rem) {
-  .modal__body {
+  .modal__content {
+    flex: 0 1 auto;
+    height: 30rem;
+    min-height: 0;
+  }
+
+  .modal__fields {
     overflow-y: auto;
+  }
+}
+
+/* ---------- preview ---------- */
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-tint);
+  border-right: 1px solid var(--color-border);
+}
+
+.preview__scroll {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  /* A visible scrollbar would narrow the column and rescale the sheet. */
+  scrollbar-width: none;
+}
+
+.preview__scroll > :deep(.paper) {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 0.75rem 0;
+}
+
+/* The captions are scaled down with the sheet and unreadable here. */
+.preview :deep(.paper__caption) {
+  display: none;
+}
+
+.preview__caption {
+  margin: 0;
+  padding: 0.35rem;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+/* A narrow screen has room for the fields only. */
+@media (max-width: 48rem) {
+  .modal {
+    width: min(36rem, calc(100vw - 2rem));
+  }
+
+  .modal__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .preview {
+    display: none;
   }
 }
 
@@ -416,6 +524,12 @@ async function submit(after: 'close' | 'edit') {
   flex-direction: column;
   align-items: flex-start;
   gap: 0.4rem;
+}
+
+.field__pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.1rem 2.5rem;
 }
 
 .field__label {
@@ -457,22 +571,17 @@ async function submit(after: 'close' | 'edit') {
 }
 
 /* ---------- share (placeholder) ---------- */
+.modal__share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 .share {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.4rem 1rem;
-  color: var(--color-ink);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-strong);
-  border-radius: 999px;
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.share:hover {
-  background: var(--color-tint);
 }
 
 .share__hint {

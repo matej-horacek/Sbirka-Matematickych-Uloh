@@ -25,6 +25,8 @@ const props = defineProps<{
   title: string
   problems: ProblemEditorDraft[]
   layout: WorksheetLayout
+  /** Space left and right of the sheet in px. Small previews pass less. */
+  gutter?: number
 }>()
 
 const emit = defineEmits<{ pageCount: [count: number] }>()
@@ -79,7 +81,7 @@ const cssVars = computed(() => paperCssVars(props.layout))
 // A narrow screen scales the sheet down instead of scrolling sideways.
 const zoom = computed(() => {
   if (availableWidth.value === 0) return 1
-  return Math.min(1, Math.max(0.3, (availableWidth.value - 2 * GUTTER_PX) / PAGE_WIDTH_PX))
+  return Math.min(1, Math.max(0.3, (availableWidth.value - 2 * (props.gutter ?? GUTTER_PX)) / PAGE_WIDTH_PX))
 })
 
 function measure() {

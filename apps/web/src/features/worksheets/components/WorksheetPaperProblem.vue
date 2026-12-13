@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import { blocksToMarkdown } from '@/features/editor/lib/blocksToMarkdown'
 import type { ProblemEditorDraft } from '@/features/editor/types'
 // Same relative route to shared/ as api/worksheetsApi.ts uses.
-import MarkdownRender from '../../../../shared/ui/renderers/MarkdownRender.vue'
+import MarkdownViewer from '../../../../shared/ui/renderers/MarkdownViewer.vue'
 
 import type { WorksheetLayout } from '../types'
 
@@ -16,16 +15,20 @@ const props = defineProps<{
   layout: WorksheetLayout
 }>()
 
-// The one place that knows how MarkdownRender takes its text.
+// The one place that knows how MarkdownViewer takes its text.
 function markdownProps(source: string) {
   return { source }
 }
 
-const assignment = computed(() => blocksToMarkdown(props.problem.assignment))
+const assignment = computed(() => props.problem.markdown ?? '')
 
-const subproblems = computed(() =>
-  props.problem.subproblems.map((sub) => blocksToMarkdown(sub.assignment)),
-)
+// The parts a), b), c). Read defensively: a problem without them must not crash
+// the render. TODO: type this from '@/features/editor/types' directly.
+const subproblems = computed(() => {
+  const { subproblems: parts } = props.problem as { subproblems?: { markdown?: string }[] }
+
+  return (parts ?? []).map((part) => part.markdown ?? '')
+})
 
 // a), b), c) ...
 function letter(index: number): string {
@@ -39,7 +42,7 @@ function letter(index: number): string {
       <span v-if="layout.numberProblems" class="problem__number">{{ number }}.</span>
 
       <div class="problem__text">
-        <MarkdownRender v-bind="markdownProps(assignment)" />
+        <MarkdownViewer v-bind="markdownProps(assignment)" />
       </div>
     </div>
 
@@ -52,7 +55,7 @@ function letter(index: number): string {
         <span class="problem__letter">{{ letter(index) }})</span>
 
         <div class="problem__text">
-          <MarkdownRender v-bind="markdownProps(text)" />
+          <MarkdownViewer v-bind="markdownProps(text)" />
         </div>
       </li>
     </ol>
@@ -108,6 +111,11 @@ function letter(index: number): string {
 
 .problem__text :deep(p:last-child) {
   margin-bottom: 0;
+}
+
+/* KaTeX defaults to 1.21em, which is larger than the text around it. */
+.problem__text :deep(.katex) {
+  font-size: 1em;
 }
 
 .problem__text :deep(img) {

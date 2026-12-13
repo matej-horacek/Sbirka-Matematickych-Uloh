@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 import { useGeoGebra, type GeoGebraExport } from '../../composables/useGeoGebra'
 import EditorModal from './EditorModal.vue'
@@ -13,18 +13,32 @@ const open = defineModel<boolean>('open', { required: true })
 
 const emit = defineEmits<{ confirm: [result: GeoGebraExport] }>()
 
+const frame = ref<HTMLElement | null>(null)
 const container = ref<HTMLElement | null>(null)
-const { loading, error, mount, exportPng, destroy } = useGeoGebra()
+const { loading, error, mount, resize, exportPng, destroy } = useGeoGebra()
+
+// The applet has a fixed pixel size, so it is told when the window changes.
+const observer = new ResizeObserver(() => {
+  const el = frame.value
+  if (el?.clientWidth && el.clientHeight) resize(el.clientWidth, el.clientHeight)
+})
+
+onBeforeUnmount(() => observer.disconnect())
 
 watch(open, async (isOpen) => {
   if (!isOpen) {
+    observer.disconnect()
     destroy()
     return
   }
 
   // Wait until the modal (and with it the container) is in the DOM.
   await nextTick()
-  if (container.value) await mount(container.value)
+  if (!frame.value || !container.value) return
+
+  const { clientWidth, clientHeight } = frame.value
+  observer.observe(frame.value)
+  await mount(container.value, clientWidth, clientHeight)
 })
 
 function confirm() {
@@ -37,12 +51,14 @@ function confirm() {
 </script>
 
 <template>
-  <EditorModal :open="open" title="Vložit graf (GeoGebra)" wide @close="open = false">
+  <EditorModal :open="open" title="Vložit graf (GeoGebra)" full @close="open = false">
     <p v-if="loading" class="ggb-status">Načítám GeoGebru…</p>
 
     <p v-if="error" class="ggb-error" role="alert">{{ error }}</p>
 
-    <div ref="container" class="ggb-container" />
+    <div ref="frame" class="ggb-frame">
+      <div ref="container" />
+    </div>
 
     <footer class="ggb-actions">
       <button type="button" class="secondary-button" @click="open = false">Zrušit</button>
@@ -54,9 +70,10 @@ function confirm() {
 </template>
 
 <style scoped>
-.ggb-container {
-  width: 100%;
-  min-height: 460px;
+.ggb-frame {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ggb-status {
@@ -73,6 +90,6 @@ function confirm() {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
-  margin-top: 16px;
+  margin-top: 12px;
 }
 </style>

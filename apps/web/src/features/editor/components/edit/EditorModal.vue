@@ -8,7 +8,8 @@ import { onBeforeUnmount, watch } from 'vue'
 const props = defineProps<{
   open: boolean
   title: string
-  wide?: boolean
+  /** Covers the whole window; the body fills the free height. */
+  full?: boolean
 }>()
 
 const emit = defineEmits<{ close: [] }>()
@@ -34,10 +35,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="editor-modal-backdrop" @click.self="emit('close')">
+    <div
+      v-if="open"
+      class="editor-modal-backdrop"
+      :class="{ 'editor-modal-backdrop--full': full }"
+      @click.self="emit('close')"
+    >
       <section
         class="editor-modal"
-        :class="{ 'editor-modal--wide': wide }"
+        :class="{ 'editor-modal--full': full }"
         role="dialog"
         aria-modal="true"
         :aria-label="title"
@@ -86,8 +92,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
   box-shadow: 0 20px 60px rgb(0 0 0 / 30%);
 }
 
-.editor-modal--wide {
-  width: min(960px, 100%);
+.editor-modal-backdrop--full {
+  padding: 0;
+}
+
+.editor-modal--full {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
 }
 
 .editor-modal__header {
@@ -113,5 +126,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
 .editor-modal__body {
   overflow-y: auto;
   padding: 20px;
+}
+
+.editor-modal--full .editor-modal__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 20px;
 }
 </style>
