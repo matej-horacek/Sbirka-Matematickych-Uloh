@@ -4,19 +4,29 @@
 
 Table asset {
   id Int [pk, increment]
-  storage_key String [unique, not null]
+  storage_key String [not null, note: 'Not unique: a public copy shares the stored file of its working row (D-58).']
   name String [not null]
   type asset_type [not null]
   mime_type String [not null]
   size_bytes Int [not null]
   sha256 String [not null]
   status asset_status [not null, default: 'PENDING']
+  publish_status publish_status [not null, default: 'PRIVATE']
   uploaded_by Int [not null]
   source_id Int [unique]
   created_at DateTime [default: `now()`, not null]
   deleted_at DateTime
 
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
+}
+
+Table asset_publication {
+  private_asset_id Int [pk]
+  public_asset_id Int [unique, not null]
+  published_at DateTime [default: `now()`, not null, note: 'First publish.']
+  updated_at DateTime [default: `now()`, not null, note: 'Last re-publish.']
+
+  Note: 'D-54: links a working asset to its public copy. Created at the first publish and never deleted (D-46).'
 }
 
 Table attachment {
@@ -129,6 +139,15 @@ Table problem {
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
 
+Table problem_publication {
+  private_problem_id Int [pk]
+  public_problem_id Int [unique, not null]
+  published_at DateTime [default: `now()`, not null, note: 'First publish.']
+  updated_at DateTime [default: `now()`, not null, note: 'Last re-publish.']
+
+  Note: 'D-54: links a working problem to its public copy. Created at the first publish and never deleted (D-46).'
+}
+
 Table problem_chapter {
   problem_id Int [not null]
   chapter_id Int [not null]
@@ -166,18 +185,6 @@ Table problem_revision {
   reviewed_at DateTime
   auto_approved Boolean [not null, default: false]
   minor Boolean [not null, default: false]
-
-  Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
-}
-
-Table problem_share {
-  problem_id Int [not null]
-  recipient_id Int [not null]
-  created_at DateTime [default: `now()`, not null]
-
-  indexes {
-    (problem_id, recipient_id) [pk]
-  }
 
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
@@ -223,16 +230,28 @@ Table report {
 
 Table share_link {
   id Int [pk, increment]
-  code String [unique, not null]
-  worksheet_id Int
-  problem_id Int
+  code String [unique, not null, note: 'Crockford base32, 10 characters, stored without the hyphen.']
+  worksheet_id Int [not null]
   created_by Int [not null]
-  include_solutions Boolean [not null, default: false]
+  show_results Boolean [not null, default: false, note: 'Results (and later solutions) in the student view. Always false for now; not in the API yet.']
+  label String [note: 'Owner\'s note, e.g. "3.B Tuesday".']
   expires_at DateTime
   revoked_at DateTime
   created_at DateTime [default: `now()`, not null]
 
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
+}
+
+Table share_recipient {
+  share_id Int [not null]
+  user_id Int [not null]
+  created_at DateTime [default: `now()`, not null]
+
+  indexes {
+    (share_id, user_id) [pk]
+  }
+
+  Note: 'A teacher who can view (and copy) a teacher_share\'s item.'
 }
 
 Table system_event {
@@ -253,6 +272,19 @@ Table tag {
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
 
+Table teacher_share {
+  id Int [pk, increment]
+  owner_id Int [not null]
+  worksheet_id Int [unique]
+  problem_id Int [unique]
+  asset_id Int [unique]
+  created_at DateTime [default: `now()`, not null]
+
+  Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.
+One row per item shared with named teachers (recipients in share_recipient).
+Exactly one target is set (CHECK teacher_share_one_target_chk, raw SQL in the migration).'
+}
+
 Table user {
   id Int [pk, increment]
   username String [unique, not null]
@@ -264,8 +296,6 @@ Table user {
   anonymized_at DateTime
   email String [unique, not null]
   password_hash String [not null]
-
-  Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
 
 Table verification_request {
@@ -301,6 +331,15 @@ Table worksheet {
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
 
+Table worksheet_publication {
+  private_worksheet_id Int [pk]
+  public_worksheet_id Int [unique, not null]
+  published_at DateTime [default: `now()`, not null, note: 'First publish.']
+  updated_at DateTime [default: `now()`, not null, note: 'Last re-publish.']
+
+  Note: 'D-54: links a working worksheet to its public copy. Created at the first publish and never deleted (D-46).'
+}
+
 Table worksheet_chapter {
   worksheet_id Int [not null]
   chapter_id Int [not null]
@@ -320,18 +359,6 @@ Table worksheet_problem {
   indexes {
     (worksheet_id, problem_id) [pk]
     (worksheet_id, position) [unique]
-  }
-
-  Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
-}
-
-Table worksheet_share {
-  worksheet_id Int [not null]
-  recipient_id Int [not null]
-  created_at DateTime [default: `now()`, not null]
-
-  indexes {
-    (worksheet_id, recipient_id) [pk]
   }
 
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
@@ -484,6 +511,10 @@ Ref: asset.source_id - content_source.id [delete: No Action]
 
 Ref: asset.uploaded_by > user.id [delete: No Action]
 
+Ref: asset_publication.private_asset_id - asset.id [delete: No Action]
+
+Ref: asset_publication.public_asset_id - asset.id [delete: No Action]
+
 Ref: attachment.asset_id > asset.id [delete: No Action]
 
 Ref: attachment.problem_id > problem.id [delete: No Action]
@@ -508,6 +539,10 @@ Ref: problem.original_problem_id - problem.id [delete: No Action]
 
 Ref: problem.source_id - content_source.id [delete: No Action]
 
+Ref: problem_publication.private_problem_id - problem.id [delete: No Action]
+
+Ref: problem_publication.public_problem_id - problem.id [delete: No Action]
+
 Ref: problem_chapter.chapter_id > chapter.id [delete: No Action]
 
 Ref: problem_chapter.problem_id > problem.id [delete: No Action]
@@ -519,10 +554,6 @@ Ref: problem_part.parent_id - problem.id [delete: No Action]
 Ref: problem_revision.problem_id > problem.id [delete: No Action]
 
 Ref: problem_revision.reviewed_by > user.id [delete: No Action]
-
-Ref: problem_share.problem_id > problem.id [delete: No Action]
-
-Ref: problem_share.recipient_id > user.id [delete: No Action]
 
 Ref: problem_tag.problem_id > problem.id [delete: No Action]
 
@@ -538,11 +569,21 @@ Ref: report.resolved_by > user.id [delete: No Action]
 
 Ref: share_link.created_by > user.id [delete: No Action]
 
-Ref: share_link.problem_id > problem.id [delete: No Action]
-
 Ref: share_link.worksheet_id > worksheet.id [delete: No Action]
 
+Ref: share_recipient.share_id > teacher_share.id [delete: Cascade]
+
+Ref: share_recipient.user_id > user.id [delete: No Action]
+
 Ref: tag.author_id > user.id [delete: No Action]
+
+Ref: teacher_share.owner_id > user.id [delete: No Action]
+
+Ref: teacher_share.worksheet_id - worksheet.id [delete: No Action]
+
+Ref: teacher_share.problem_id - problem.id [delete: No Action]
+
+Ref: teacher_share.asset_id - asset.id [delete: No Action]
 
 Ref: user.language_id > language.id [delete: No Action]
 
@@ -558,6 +599,10 @@ Ref: worksheet.license_id > license.id [delete: No Action]
 
 Ref: worksheet.original_worksheet_id - worksheet.id [delete: No Action]
 
+Ref: worksheet_publication.private_worksheet_id - worksheet.id [delete: No Action]
+
+Ref: worksheet_publication.public_worksheet_id - worksheet.id [delete: No Action]
+
 Ref: worksheet_chapter.chapter_id > chapter.id [delete: No Action]
 
 Ref: worksheet_chapter.worksheet_id > worksheet.id [delete: No Action]
@@ -565,10 +610,6 @@ Ref: worksheet_chapter.worksheet_id > worksheet.id [delete: No Action]
 Ref: worksheet_problem.problem_id > problem.id [delete: No Action]
 
 Ref: worksheet_problem.worksheet_id > worksheet.id [delete: No Action]
-
-Ref: worksheet_share.recipient_id > user.id [delete: No Action]
-
-Ref: worksheet_share.worksheet_id > worksheet.id [delete: No Action]
 
 Ref: worksheet_tag.tag_id > tag.id [delete: No Action]
 

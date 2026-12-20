@@ -6,21 +6,29 @@ import type {
   WorksheetDetail,
   WorksheetPage,
   WorksheetPatch,
+  Publication,
 } from '@matematika/contracts';
 import { ErrorCode } from '@matematika/contracts';
-import type { WorksheetRow } from '../../../database/mock-database.js';
+import type { PublishStatus, WorksheetRow } from '../../../database/mock-database.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { decodeId } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
 import { ProblemsService } from '../../problems/services/problems.service.js';
+import { isUpToDate, isWorkingRow, WORKING_STATUSES } from '../../publication-links/domain/working-row.js';
+import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
+import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
 import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { canView } from '../domain/visibility.js';
 import type { ListWorksheetsQuery } from '../dto/list-worksheets.query.js';
 import { toDetail, toListItem, type WorksheetLookups } from '../mappers/worksheet.mapper.js';
-import { WORKSHEETS_REPOSITORY, type WorksheetsRepository } from '../repositories/worksheets.repository.js';
+import {
+  WORKSHEETS_REPOSITORY,
+  type NewWorksheet,
+  type WorksheetsRepository,
+} from '../repositories/worksheets.repository.js';
 
 /**
  * Facade of the worksheets module. Controllers call exactly one method here per request.
@@ -34,17 +42,20 @@ export class WorksheetsService {
     private readonly users: UsersService,
     private readonly tags: TagsService,
     private readonly chapters: ChaptersService,
+    private readonly links: PublicationLinksService,
   ) {}
 
   // ---------- endpoints ----------
 
-  /** Only the caller's own worksheets (D-40). Unknown filter ids are ignored, like on problems. */
+  /** D-55: mine = the caller's working worksheets, public = PUBLISHED public copies. Unknown filter ids are ignored. */
   async list(user: CurrentUserData, q: ListWorksheetsQuery): Promise<WorksheetPage> {
     const tagIds = q.tagId?.map(decodeId).filter((id): id is number => id !== null);
     const chapterIds = q.chapterId?.map(decodeId).filter((id): id is number => id !== null);
     const { rows, total } = await this.repo.findMany(
       {
-        authorId: user.id,
+        ...(q.scope === 'mine'
+          ? { authorId: user.id, publishStatuses: WORKING_STATUSES }
+          : { publishStatus: 'PUBLISHED' as const }),
         tagIds,
         chapterIds: chapterIds && (await this.chapters.withDescendants(chapterIds)),
         languageCode: q.language,
@@ -69,6 +80,7 @@ export class WorksheetsService {
       authorId: user.id,
       publishStatus: 'PRIVATE',
       citationDisplay: 'INLINE',
+      licenseId: null,
       version: 1,
       lockVersion: 1,
       originalWorksheetId: null,
@@ -108,10 +120,13 @@ export class WorksheetsService {
     return this.detail(updated, user);
   }
 
-  /** Author only. Soft delete; the worksheet's problems stay. */
+  /** Author only. Soft delete; the worksheet's problems stay. A published worksheet's public copy is pulled (D-46). */
   async remove(user: CurrentUserData, id: number): Promise<void> {
     const row = await this.findOwn(user, id);
     await this.repo.softDelete([row.id]);
+    const link = await this.links.findByWorkingId('worksheet', row.id);
+    const publicCopy = link && (await this.repo.findById(link.publicId));
+    if (publicCopy?.publishStatus === 'PUBLISHED') await this.repo.update(publicCopy.id, { publishStatus: 'WITHDRAWN' });
   }
 
   // ---------- items ----------
@@ -194,6 +209,43 @@ export class WorksheetsService {
     return this.detail(updated, user);
   }
 
+  // ---------- facade for other modules (publication) ----------
+  // Data access for the publication service, which makes the decisions (see ProblemsService).
+
+  /** The caller's own working worksheet; 404/403 like the endpoints (a public copy → 403). */
+  async findOwnRow(user: CurrentUserData, id: number): Promise<WorksheetRow> {
+    return this.findOwn(user, id);
+  }
+
+  async rowById(id: number): Promise<WorksheetRow | undefined> {
+    return this.repo.findById(id);
+  }
+
+  /** The worksheet's live item problem ids, in order. */
+  itemIds(worksheetId: number): Promise<number[]> {
+    return this.liveItemIds(worksheetId);
+  }
+
+  insertRow(data: NewWorksheet): Promise<WorksheetRow> {
+    return this.repo.insert(data);
+  }
+
+  updateRow(id: number, data: Partial<WorksheetRow>): Promise<WorksheetRow> {
+    return this.repo.update(id, data);
+  }
+
+  setStatus(id: number, status: PublishStatus): Promise<WorksheetRow> {
+    return this.repo.update(id, { publishStatus: status });
+  }
+
+  replaceItems(worksheetId: number, problemIds: number[]): Promise<void> {
+    return this.repo.replaceItems(worksheetId, problemIds);
+  }
+
+  detailFor(user: CurrentUserData, id: number): Promise<WorksheetDetail> {
+    return this.get(user, id);
+  }
+
   // ---------- helpers ----------
 
   private lockMismatch(): ApiError {
@@ -243,10 +295,16 @@ export class WorksheetsService {
     return row;
   }
 
-  /** Author only: others get 403 on a published worksheet and 404 on a private one. */
+  /**
+   * Author only: others get 403 on a published worksheet and 404 on a private one. Only a working worksheet:
+   * a public copy changes only by publishing again (D-25), so it is a 403 for its author too.
+   */
   private async findOwn(user: CurrentUserData, id: number): Promise<WorksheetRow> {
     const row = await this.findVisible(user, id);
     if (row.authorId !== user.id) throw ApiError.forbidden();
+    if (!isWorkingRow(row)) {
+      throw ApiError.forbidden('This is a public copy. Change your own worksheet and publish it again.');
+    }
     return row;
   }
 
@@ -255,7 +313,17 @@ export class WorksheetsService {
     const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
     const details = await this.problems.detailsByIds(user, ids);
     const items = ids.flatMap((pid) => details.get(pid) ?? []); // deleted problems are left out
-    return toDetail(row, items, await this.lookups([row]), user.id);
+    return toDetail(row, items, await this.lookups([row]), user.id, await this.publication(row, user));
+  }
+
+  /** The `publication` block: only for the author of a working worksheet (undefined otherwise). */
+  private async publication(row: WorksheetRow, user: CurrentUserData): Promise<Publication | null | undefined> {
+    if (row.authorId !== user.id || !isWorkingRow(row)) return undefined;
+    const link = await this.links.findByWorkingId('worksheet', row.id);
+    if (!link) return null;
+    const publicCopy = await this.repo.findById(link.publicId);
+    if (!publicCopy) return null;
+    return toPublication(link, publicCopy, isUpToDate(row.updatedAt, link.updatedAt));
   }
 
   /** Batch-loads everything the mapper needs: one lookup per related table. */

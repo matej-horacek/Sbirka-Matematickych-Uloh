@@ -2,9 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { positionAt } from '../../../common/utils/position.js';
 import { PrismaService } from '../../../database/prisma.service.js';
-import type { ContentSourceRow, ProblemRow } from '../../../database/mock-database.js';
+import type {
+  AttachmentRow,
+  ContentSourceRow,
+  ProblemRevisionRow,
+  ProblemRow,
+} from '../../../database/mock-database.js';
 import {
   comparePositions,
+  type AttachmentData,
+  type NewProblemRevision,
   type NewProblem,
   type ProblemFilter,
   type ProblemsRepository,
@@ -77,6 +84,7 @@ export function toProblemRow(p: ProblemWithRelations): ProblemRow {
     authorId: p.author_id,
     publishStatus: p.publish_status,
     version: p.version,
+    minorVersion: p.minor_version,
     lockVersion: p.lock_version,
     ...toPlacement(p.problem_part_problem_part_child_idToproblem),
     originalProblemId: p.original_problem_id,
@@ -125,7 +133,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
 
   /** A live (not soft-deleted) problem by id. No visibility check: ProblemsService applies canView. */
   async findById(id: number): Promise<ProblemRow | undefined> {
-    const problem = await this.prisma.problem.findFirst({
+    const problem = await this.prisma.db.problem.findFirst({
       where: { id, deleted_at: null },
       include: PROBLEM_INCLUDE,
     });
@@ -137,7 +145,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
    * case-sensitive fractional-indexing keys, so the sort happens here and not in a locale-dependent query (R-020).
    */
   async findChildren(parentId: number): Promise<ProblemRow[]> {
-    const rows = await this.prisma.problem.findMany({
+    const rows = await this.prisma.db.problem.findMany({
       where: { deleted_at: null, problem_part_problem_part_child_idToproblem: { is: { parent_id: parentId } } },
       include: PROBLEM_INCLUDE,
     });
@@ -148,7 +156,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
   async countChildren(parentIds: number[]): Promise<Map<number, number>> {
     const counts = new Map(parentIds.map((id) => [id, 0]));
     if (parentIds.length === 0) return counts;
-    const groups = await this.prisma.problem_part.groupBy({
+    const groups = await this.prisma.db.problem_part.groupBy({
       by: ['parent_id'],
       where: { parent_id: { in: parentIds }, problem_problem_part_child_idToproblem: { deleted_at: null } },
       _count: { _all: true },
@@ -168,6 +176,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
       problem_part_problem_part_child_idToproblem: { is: null },
       ...(filter.authorId !== undefined && { author_id: filter.authorId }),
       ...(filter.publishStatus !== undefined && { publish_status: filter.publishStatus }),
+      ...(filter.publishStatuses !== undefined && { publish_status: { in: [...filter.publishStatuses] } }),
       ...(filter.tagIds?.length && { problem_tag: { some: { tag_id: { in: filter.tagIds } } } }),
       ...(filter.chapterIds?.length && { problem_chapter: { some: { chapter_id: { in: filter.chapterIds } } } }),
       ...(filter.languageCode !== undefined && { language: { is: { code: filter.languageCode } } }),
@@ -187,7 +196,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
 
   /** One transaction: content_source → problem → tag, chapter and (for a set child) problem_part rows. */
   async insert(data: NewProblem): Promise<ProblemRow> {
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.inTransaction(async (tx) => {
       const languageId = await this.languageId(tx, data.languageCode);
       const source = await tx.content_source.create({
         data: {
@@ -209,6 +218,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
           author_id: data.authorId,
           publish_status: data.publishStatus,
           version: data.version,
+          minor_version: data.minorVersion,
           lock_version: data.lockVersion,
           original_problem_id: data.originalProblemId,
           original_problem_version: data.originalProblemVersion,
@@ -245,7 +255,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
    * `source` patches the content_source row. updated_at is bumped on every call, like the mock does.
    */
   async update(id: number, data: Partial<ProblemRow>): Promise<ProblemRow> {
-    return this.prisma.$transaction((tx) => this.applyPatch(tx, id, data));
+    return this.prisma.inTransaction((tx) => this.applyPatch(tx, id, data));
   }
 
   /**
@@ -259,7 +269,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
     data: Partial<ProblemRow>,
   ): Promise<ProblemRow | null> {
     const { lockVersion: _ignored, ...rest } = data;
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.inTransaction(async (tx) => {
       const { count } = await tx.problem.updateMany({
         where: { id, lock_version: expectedLockVersion, deleted_at: null },
         data: { lock_version: expectedLockVersion + 1 },
@@ -270,7 +280,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
   }
 
   async incrementVersion(id: number): Promise<void> {
-    await this.prisma.problem.update({ where: { id }, data: { version: { increment: 1 } } });
+    await this.prisma.db.problem.update({ where: { id }, data: { version: { increment: 1 } } });
   }
 
   /** The body of update(), shared with updateIfLockVersion so both patch exactly the same way. */
@@ -285,6 +295,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
         ...(data.authorId !== undefined && { author_id: data.authorId }),
         ...(data.publishStatus !== undefined && { publish_status: data.publishStatus }),
         ...(data.version !== undefined && { version: data.version }),
+        ...(data.minorVersion !== undefined && { minor_version: data.minorVersion }),
         ...(data.lockVersion !== undefined && { lock_version: data.lockVersion }),
         ...(data.originalProblemId !== undefined && { original_problem_id: data.originalProblemId }),
         ...(data.originalProblemVersion !== undefined && { original_problem_version: data.originalProblemVersion }),
@@ -336,7 +347,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
 
   /** Soft delete: deleted_at = now() on every given id in one updateMany. Unknown or deleted ids are ignored. */
   async softDelete(ids: number[]): Promise<void> {
-    await this.prisma.problem.updateMany({
+    await this.prisma.db.problem.updateMany({
       where: { id: { in: ids }, deleted_at: null },
       data: { deleted_at: new Date() },
     });
@@ -348,7 +359,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
    * Two phases in one transaction: first every child gets its unique placeholder, then the final key.
    */
   async renumberChildren(parentId: number, orderedChildIds: number[]): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    await this.prisma.inTransaction(async (tx) => {
       for (const id of orderedChildIds) {
         await tx.problem_part.updateMany({
           where: { parent_id: parentId, child_id: id },
@@ -362,5 +373,61 @@ export class PrismaProblemsRepository implements ProblemsRepository {
         });
       }
     });
+  }
+
+  /** Sorted in JS, not ORDER BY: positions are byte-ordered keys (see comparePositions). */
+  async findAttachments(problemIds: number[]): Promise<AttachmentRow[]> {
+    if (problemIds.length === 0) return [];
+    const rows = await this.prisma.db.attachment.findMany({ where: { problem_id: { in: problemIds } } });
+    return rows
+      .map((a) => ({
+        problemId: a.problem_id,
+        assetId: a.asset_id,
+        position: a.position,
+        placement: a.placement,
+        size: a.size,
+      }))
+      .sort((a, b) => a.problemId - b.problemId || comparePositions(a.position, b.position));
+  }
+
+  /** Delete then insert in one transaction, so (problem_id, position) uniqueness never trips halfway. */
+  async replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void> {
+    await this.prisma.inTransaction(async (tx) => {
+      await tx.attachment.deleteMany({ where: { problem_id: problemId } });
+      if (rows.length) {
+        await tx.attachment.createMany({
+          data: rows.map((r) => ({
+            problem_id: problemId,
+            asset_id: r.assetId,
+            position: r.position,
+            placement: r.placement,
+            size: r.size,
+          })),
+        });
+      }
+    });
+  }
+
+  async insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow> {
+    const row = await this.prisma.db.problem_revision.create({
+      data: {
+        problem_id: data.problemId,
+        content: data.content as Prisma.InputJsonValue,
+        content_schema_version: data.contentSchemaVersion,
+        status: data.status,
+        auto_approved: data.autoApproved,
+        minor: data.minor,
+      },
+    });
+    return {
+      id: row.id,
+      problemId: row.problem_id,
+      content: row.content,
+      contentSchemaVersion: row.content_schema_version,
+      status: row.status,
+      autoApproved: row.auto_approved,
+      minor: row.minor,
+      createdAt: row.created_at,
+    };
   }
 }

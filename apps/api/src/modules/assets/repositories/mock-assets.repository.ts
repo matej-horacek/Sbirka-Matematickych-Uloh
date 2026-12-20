@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { AssetsRepository, NewAsset } from './assets.repository.js';
+import type { AssetListFilter, AssetsRepository, NewAsset, NewAssetCopy } from './assets.repository.js';
 import {MockDatabase, type AssetRow} from '../../../database/mock-database.js';
 
 @Injectable()
@@ -12,7 +12,7 @@ export class MockAssetsRepository implements AssetsRepository {
 
   async insert(data: NewAsset): Promise<AssetRow> {
     const date = new Date();
-    const assetRow: AssetRow = { ...data, id: this.db.newAssetId(), createdAt: date };
+    const assetRow: AssetRow = { ...data, publishStatus: 'PRIVATE', source: null, id: this.db.newAssetId(), createdAt: date };
     this.db.assets.push(assetRow);
     return { ...assetRow };
   }
@@ -31,11 +31,43 @@ export class MockAssetsRepository implements AssetsRepository {
     return { ...row };
   }
 
-  async findMany(userId: number, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }> {
+  async findMany(filter: AssetListFilter, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }> {
     const matching: AssetRow[] = this.db.assets
-      .filter((a) => a.uploadedBy === userId && a.deletedAt === null)
+      .filter(
+        (a) =>
+          a.deletedAt === null &&
+          (filter === 'public'
+            ? a.publishStatus === 'PUBLISHED'
+            : a.uploadedBy === filter.uploadedBy && a.publishStatus === 'PRIVATE'),
+      )
       // Same order as Prisma: newest first, the higher id first when two share a millisecond.
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id);
     return { rows: matching.slice((page - 1) * limit, page * limit), total: matching.length };
+  }
+
+  async findVisible(id: number, userId: number): Promise<AssetRow | undefined> {
+    const row = this.db.assets.find(
+      (a) =>
+        a.id === id &&
+        a.deletedAt === null &&
+        (a.uploadedBy === userId || a.publishStatus === 'PUBLISHED'),
+    );
+    return row ? { ...row } : undefined;
+  }
+
+  async findByIds(ids: number[]): Promise<AssetRow[]> {
+    return this.db.assets.filter((a) => ids.includes(a.id) && a.deletedAt === null).map((a) => ({ ...a }));
+  }
+
+  async insertCopy(data: NewAssetCopy): Promise<AssetRow> {
+    const row: AssetRow = { ...data, source: data.source && { ...data.source }, id: this.db.newAssetId(), createdAt: new Date() };
+    this.db.assets.push(row);
+    return { ...row };
+  }
+
+  async update(id: number, data: Partial<Pick<AssetRow, 'name' | 'publishStatus'>>): Promise<AssetRow> {
+    const row = this.db.assets.find((a) => a.id === id)!;
+    Object.assign(row, data);
+    return { ...row };
   }
 }

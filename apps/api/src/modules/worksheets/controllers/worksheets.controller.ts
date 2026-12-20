@@ -22,7 +22,7 @@ import { WorksheetsService } from '../services/worksheets.service.js';
 export class WorksheetsController {
   constructor(private readonly worksheets: WorksheetsService) {}
 
-  /** listWorksheets – any logged-in teacher; only their own worksheets. */
+  /** listWorksheets – any logged-in teacher; scope=mine (own working worksheets) or public (published ones). */
   @Get()
   async list(
     @CurrentUser() user: CurrentUserData,

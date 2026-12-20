@@ -17,7 +17,7 @@ async function main() {
     return;
   }
   await seedDatabase(prisma);
-  console.log('db:seed done: 1 language, 4 users (jan, eva, petr, blocked), 4 licences, 4 tags, 4 chapters, 7 problems.');
+  console.log('db:seed done: 1 language, 4 users (jan, eva, petr, blocked), 4 licences, 4 tags, 4 chapters, 9 problems.');
 }
 
 main()

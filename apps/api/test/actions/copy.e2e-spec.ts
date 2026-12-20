@@ -133,9 +133,9 @@ describe('copyProblem POST /problems/{id}/copy', () => {
       const fresh = await createTestApp();
       try {
         const { api, store } = fresh;
-        // Jan's set has tags [1, 2, 4(personal)] and chapter 1. Publish it so eva can see it.
-        await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
-        const res = await api.as('eva').post(`/problems/${P.set}/copy`).expect(201);
+        // Jan's set has tags [1, 2, 4(personal)] and chapter 1. Publish it so eva can see (its public copy).
+        const pub = await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
+        const res = await api.as('eva').post(`/problems/${pub.body.publication.publicId}/copy`).expect(201);
         // D-04: tags are ordered by name ('kvadratické rovnice' < 'lineární rovnice')
         expect(res.body.tags.map((t: { id: string }) => t.id)).toEqual([seed.tags.quadratic, seed.tags.linear]);
         await store.expectRecord('problems', res.body.id, { tagIds: [2, 1], chapterIds: [1] });
@@ -214,8 +214,9 @@ describe('copyProblem POST /problems/{id}/copy', () => {
 
     it('a foreign published set: children copies get the inherited licence and LICENSED_USE', async () => {
       const { api, store } = fresh();
-      await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
-      const res = await api.as('eva').post(`/problems/${P.set}/copy`).expect(201);
+      const pub = await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
+      const res = await api.as('eva').post(`/problems/${pub.body.publication.publicId}/copy`).expect(201);
+      expect(res.body.originalId).toBe(pub.body.publication.publicId); // D-61: copies follow the public copy
       const kids = await store.children(res.body.id);
       expect(kids).toHaveLength(2);
       for (const k of kids)

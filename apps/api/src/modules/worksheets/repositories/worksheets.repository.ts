@@ -1,4 +1,4 @@
-import type { ProblemRow, WorksheetProblemRow, WorksheetRow } from '../../../database/mock-database.js';
+import type { ProblemRow, PublishStatus, WorksheetProblemRow, WorksheetRow } from '../../../database/mock-database.js';
 
 
 export const WORKSHEETS_REPOSITORY = Symbol('WORKSHEETS_REPOSITORY');
@@ -7,6 +7,8 @@ export type NewWorksheet = Omit<WorksheetRow, 'id' | 'createdAt' | 'updatedAt' |
 export interface WorksheetFilter {
   authorId?: number;
   publishStatus?: ProblemRow['publishStatus'];
+  /** Any of these statuses (D-55: "mine" lists working rows only). */
+  publishStatuses?: readonly PublishStatus[];
   /** Problem has at least one of these tags. */
   tagIds?: number[];
   /** Problem is in at least one of these chapters (already expanded to descendants). */

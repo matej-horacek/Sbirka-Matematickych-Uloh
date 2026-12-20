@@ -18,8 +18,8 @@ describe('Contract helper', () => {
     expect(c.findOperation('put', '/problems/abcde')).toBeUndefined();
   });
 
-  it('knows all 41 operations', () => {
-    expect(new Set(c.operationIds()).size).toBe(41);
+  it('knows all 46 operations', () => {
+    expect(new Set(c.operationIds()).size).toBe(56); // 4.2.0: + teacher shares (list, create, received, remove recipient), copyAsset, copyWorksheet
   });
 
   it('accepts a valid body', () => {

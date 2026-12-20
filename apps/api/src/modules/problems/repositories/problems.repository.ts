@@ -1,4 +1,4 @@
-import type { ProblemRow } from '../../../database/mock-database.js';
+import type { AttachmentRow, ProblemRevisionRow, ProblemRow, PublishStatus } from '../../../database/mock-database.js';
 
 export const PROBLEMS_REPOSITORY = Symbol('PROBLEMS_REPOSITORY');
 
@@ -6,10 +6,15 @@ export const PROBLEMS_REPOSITORY = Symbol('PROBLEMS_REPOSITORY');
 export { comparePositions } from '../../../common/utils/position.js';
 
 export type NewProblem = Omit<ProblemRow, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt'>;
+export type NewProblemRevision = Omit<ProblemRevisionRow, 'id' | 'createdAt'>;
+/** An attachment without its problem id (the problem is given separately). */
+export type AttachmentData = Omit<AttachmentRow, 'problemId'>;
 
 export interface ProblemFilter {
   authorId?: number;
   publishStatus?: ProblemRow['publishStatus'];
+  /** Any of these statuses (D-55: "mine" lists working rows only). */
+  publishStatuses?: readonly PublishStatus[];
   /** Problem has at least one of these tags. */
   tagIds?: number[];
   /** Problem is in at least one of these chapters (already expanded to descendants). */
@@ -43,4 +48,9 @@ export interface ProblemsRepository {
    * One call, so the (parent, position) uniqueness never trips over a half-finished renumbering.
    */
   renumberChildren(parentId: number, orderedChildIds: number[]): Promise<void>;
+  /** The attachments of these problems, each problem's in position order. */
+  findAttachments(problemIds: number[]): Promise<AttachmentRow[]>;
+  /** Replaces a problem's attachments with `rows` (their own positions are kept). */
+  replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void>;
+  insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow>;
 }

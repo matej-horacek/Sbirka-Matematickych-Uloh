@@ -43,6 +43,7 @@ export function toWorksheetRow(p: WorksheetWithRelations): WorksheetRow {
     originalWorksheetId: p.original_worksheet_id,
     originalWorksheetVersion: p.original_worksheet_version,
     citationDisplay: p.citation_display,
+    licenseId: p.license_id,
     tagIds: toTagIds(p.worksheet_tag),
     chapterIds: toChapterIds(p.worksheet_chapter),
     createdAt: p.created_at,
@@ -74,7 +75,7 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
 
 
   async findById(id: number): Promise<WorksheetRow | undefined> {
-    const row = await this.prisma.worksheet.findFirst({
+    const row = await this.prisma.db.worksheet.findFirst({
       where: {id, deleted_at: null},
       include: WORKSHEET_INCLUDE
     });
@@ -83,7 +84,7 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
   }
 
   async findByIds(ids: number[]): Promise<WorksheetRow[]> {
-    const rows = await this.prisma.worksheet.findMany({
+    const rows = await this.prisma.db.worksheet.findMany({
       where: {id: {in: ids}, deleted_at: null},
       include: WORKSHEET_INCLUDE,
     });
@@ -96,8 +97,9 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
       deleted_at: null,
       ...(filter.authorId !== undefined && { author_id: filter.authorId }),
       ...(filter.publishStatus !== undefined && { publish_status: filter.publishStatus }),
-      ...(filter.tagIds?.length && { problem_tag: { some: { tag_id: { in: filter.tagIds } } } }),
-      ...(filter.chapterIds?.length && { problem_chapter: { some: { chapter_id: { in: filter.chapterIds } } } }),
+      ...(filter.publishStatuses !== undefined && { publish_status: { in: [...filter.publishStatuses] } }),
+      ...(filter.tagIds?.length && { worksheet_tag: { some: { tag_id: { in: filter.tagIds } } } }),
+      ...(filter.chapterIds?.length && { worksheet_chapter: { some: { chapter_id: { in: filter.chapterIds } } } }),
       ...(filter.languageCode !== undefined && { language: { is: { code: filter.languageCode } } }),
     };
     const [rows, total] = await this.prisma.$transaction([
@@ -114,7 +116,7 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
   }
 
   async insert(data: NewWorksheet): Promise<WorksheetRow> {
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.inTransaction(async (tx) => {
       const languageId = await this.languageId(tx, data.languageCode);
       const created = await tx.worksheet.create({
         data: {
@@ -125,6 +127,10 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
           version: data.version,
           lock_version: data.lockVersion,
           language_id: languageId,
+          license_id: data.licenseId,
+          citation_display: data.citationDisplay,
+          original_worksheet_id: data.originalWorksheetId,
+          original_worksheet_version: data.originalWorksheetVersion,
         },
       });
 
@@ -143,7 +149,7 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
   }
 
   async update(id: number, data: Partial<WorksheetRow>): Promise<WorksheetRow> {
-    return this.prisma.$transaction((tx) => this.applyPatch(tx, id, data));
+    return this.prisma.inTransaction((tx) => this.applyPatch(tx, id, data));
   }
 
   async updateIfLockVersion(
@@ -152,7 +158,7 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
     data: Partial<WorksheetRow>,
   ): Promise<WorksheetRow | null> {
     const { lockVersion: _ignored, ...rest } = data;
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.inTransaction(async (tx) => {
       const { count } = await tx.worksheet.updateMany({
         where: { id, lock_version: expectedLockVersion, deleted_at: null },
         data: { lock_version: expectedLockVersion + 1 },
@@ -162,7 +168,27 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
     });
   }
 
+  /** Patches only the keys present in `data`; tagIds / chapterIds replace the join rows. */
   private async applyPatch(tx: Prisma.TransactionClient, id: number, data: Partial<WorksheetRow>): Promise<WorksheetRow> {
+    await tx.worksheet.update({
+      where: { id },
+      data: {
+        ...(data.name !== undefined && { name: data.name }),
+        ...(data.difficulty !== undefined && { difficulty: data.difficulty }),
+        ...(data.authorId !== undefined && { author_id: data.authorId }),
+        ...(data.publishStatus !== undefined && { publish_status: data.publishStatus }),
+        ...(data.citationDisplay !== undefined && { citation_display: data.citationDisplay }),
+        ...(data.licenseId !== undefined && { license_id: data.licenseId }),
+        ...(data.version !== undefined && { version: data.version }),
+        ...(data.lockVersion !== undefined && { lock_version: data.lockVersion }),
+        ...(data.originalWorksheetId !== undefined && { original_worksheet_id: data.originalWorksheetId }),
+        ...(data.originalWorksheetVersion !== undefined && {
+          original_worksheet_version: data.originalWorksheetVersion,
+        }),
+        ...(data.deletedAt !== undefined && { deleted_at: data.deletedAt }),
+        ...(data.languageCode !== undefined && { language_id: await this.languageId(tx, data.languageCode) }),
+      },
+    });
 
     if (data.tagIds) {
       await tx.worksheet_tag.deleteMany({where: {worksheet_id: id}});
@@ -183,18 +209,18 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
   }
 
   async softDelete(ids: number[]): Promise<void> {
-    await this.prisma.worksheet.updateMany({
+    await this.prisma.db.worksheet.updateMany({
       where: { id: { in: ids }, deleted_at: null },
       data: { deleted_at: new Date() },
     });
   }
 
   async incrementVersion(id: number): Promise<void> {
-    await this.prisma.worksheet.update({ where: { id }, data: { version: { increment: 1 } } });
+    await this.prisma.db.worksheet.update({ where: { id }, data: { version: { increment: 1 } } });
   }
 
   async findItems(worksheetIds: number[]): Promise<WorksheetProblemRow[]> {
-    const rows = await this.prisma.worksheet_problem.findMany({
+    const rows = await this.prisma.db.worksheet_problem.findMany({
       where: { worksheet_id: { in: worksheetIds } },
     });
     // Sorted in JS, not ORDER BY: Postgres collation may not be byte order (see comparePositions).
@@ -205,15 +231,15 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
 
   async replaceItems(worksheetId: number, problemIds: number[]): Promise<void> {
     // Delete then insert in one transaction: no half-renumbered state can trip (worksheet_id, position) uniqueness.
-    await this.prisma.$transaction([
-      this.prisma.worksheet_problem.deleteMany({ where: { worksheet_id: worksheetId } }),
-      this.prisma.worksheet_problem.createMany({
+    await this.prisma.inTransaction(async (tx) => {
+      await tx.worksheet_problem.deleteMany({ where: { worksheet_id: worksheetId } });
+      await tx.worksheet_problem.createMany({
         data: problemIds.map((problem_id, index) => ({
           worksheet_id: worksheetId,
           problem_id,
           position: positionAt(index),
         })),
-      }),
-    ]);
+      });
+    });
   }
 }
