@@ -34,6 +34,17 @@ describe('worksheets shared with a teacher', () => {
     expectError(await as('petr').get(`/worksheets/${JANS_WS}`), 404, 'NOT_FOUND');
   });
 
+  it('the recipient copies it: a worksheet of their own, every problem copied', async () => {
+    const res = await as('eva').post(`/worksheets/${JANS_WS}/copy`).expect(201);
+    expect(res.body.author.id).toBe(U.eva);
+    const items: Item[] = res.body.items;
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect([P.set, P.circleWorking]).not.toContain(item.problem.id);
+      expect(item.problem.author.id).toBe(U.eva);
+    }
+  });
+
   it('the recipient MUST NOT edit it: 403 on every change, nothing changes', async () => {
     const eva = as('eva');
     expectError(await eva.patch(`/worksheets/${JANS_WS}`, { lockVersion: 1, name: 'x' }), 403, 'FORBIDDEN');
@@ -53,9 +64,11 @@ describe('worksheets shared with a teacher', () => {
     expect(after.body.items).toHaveLength(2);
   });
 
-  it('after the share is removed: 404 again', async () => {
+  it('after the share is removed: 404 again, and the copy stays', async () => {
+    const copy = (await as('eva').post(`/worksheets/${JANS_WS}/copy`).expect(201)).body;
     await as('jan').delete(`/teacher-shares/${shareId}/recipients/${U.eva}`).expect(204);
 
     expectError(await as('eva').get(`/worksheets/${JANS_WS}`), 404, 'NOT_FOUND');
+    await as('eva').get(`/worksheets/${copy.id}`).expect(200);
   });
 });

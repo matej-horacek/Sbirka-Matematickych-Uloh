@@ -63,6 +63,12 @@ export class WorksheetsController {
     await this.worksheets.remove(user, id);
   }
 
+  /** copyWorksheet – 201: your own new worksheet from copies of its problems. Anyone who can see it, else 404. */
+  @Post(':id/copy')
+  async copy(@CurrentUser() user: CurrentUserData, @Param('id', ParseIdPipe) id: number): Promise<WorksheetDetail> {
+    return this.worksheets.copy(user, id);
+  }
+
   /** addWorksheetItem – author only. 200 (not 201) with the whole worksheet. */
   @Post(':id/items')
   @HttpCode(200)

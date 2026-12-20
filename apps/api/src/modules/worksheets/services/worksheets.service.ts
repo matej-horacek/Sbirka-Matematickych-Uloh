@@ -15,6 +15,7 @@ import type { CurrentUserData } from '../../../common/decorators/current-user.de
 import { ApiError } from '../../../common/errors/api-error.js';
 import { decodeId } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
+import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
 import { ProblemsService } from '../../problems/services/problems.service.js';
 import { isUpToDate, isWorkingRow, WORKING_STATUSES } from '../../publication-links/domain/working-row.js';
@@ -44,6 +45,7 @@ export class WorksheetsService {
     private readonly tags: TagsService,
     private readonly chapters: ChaptersService,
     private readonly links: PublicationLinksService,
+    @Inject(TRANSACTION_RUNNER) private readonly tx: TransactionRunner,
   ) {}
 
   // ---------- endpoints ----------
@@ -88,6 +90,47 @@ export class WorksheetsService {
       originalWorksheetVersion: null,
       tagIds: (await this.tagIds(user.id, body.tagIds)) ?? [],
       chapterIds: (await this.chapterIds(user.id, body.chapterIds)) ?? [],
+    });
+    return this.detail(row, user);
+  }
+
+  /**
+   * POST /worksheets/{id}/copy. Anyone who can see the worksheet gets their own new worksheet, built from problems
+   * in their library: their own working problems are referenced as they are; every other problem (someone else's,
+   * or a public copy) is copied first (a set with its parts), as addItem does (D-27). Same order as the original.
+   * The copy is PRIVATE, has no licence until it is published (D-59), and links to the original and its version.
+   * Tags and chapters: only global ones, unless the caller owns the original. All in one transaction.
+   */
+  async copy(user: CurrentUserData, id: number): Promise<WorksheetDetail> {
+    const original = await this.findVisible(user, id);
+    const callerOwns = original.authorId === user.id;
+    const itemIds = await this.liveItemIds(original.id);
+    const problems = await this.problems.rowsByIds(itemIds);
+
+    const row = await this.tx.run(async () => {
+      const items: number[] = [];
+      for (const problemId of itemIds) {
+        const problem = problems.get(problemId)!;
+        const reuse = problem.authorId === user.id && isWorkingRow(problem);
+        items.push(reuse ? problem.id : await this.problems.copyForWorksheet(user, problem));
+      }
+      const created = await this.repo.insert({
+        name: original.name,
+        languageCode: original.languageCode,
+        difficulty: original.difficulty,
+        authorId: user.id,
+        publishStatus: 'PRIVATE',
+        citationDisplay: original.citationDisplay,
+        licenseId: null,
+        version: 1,
+        lockVersion: 1,
+        originalWorksheetId: original.id,
+        originalWorksheetVersion: original.version,
+        tagIds: callerOwns ? [...original.tagIds] : await this.tags.onlyGlobal(original.tagIds),
+        chapterIds: callerOwns ? [...original.chapterIds] : await this.chapters.onlyGlobal(original.chapterIds),
+      });
+      await this.repo.replaceItems(created.id, items);
+      return created;
     });
     return this.detail(row, user);
   }

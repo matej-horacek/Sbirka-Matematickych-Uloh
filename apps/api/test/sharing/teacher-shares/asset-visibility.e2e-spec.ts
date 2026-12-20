@@ -65,16 +65,29 @@ describe('images shared with a teacher', () => {
     expect(pub.body.items.map((i: { id: string }) => i.id)).not.toContain(image);
   });
 
+  it('the recipient copies it: their own image, citing the uploader', async () => {
+    const { store } = ctx();
+    const res = await as('eva').post(`/assets/${image}/copy`).expect(201);
+    await store.expectRecord('assets', res.body.id, {
+      uploadedBy: 2,
+      publishStatus: 'PRIVATE',
+      source: { originType: 'LICENSED_USE', sourceCitationText: 'Převzato od: Jan Novák' },
+    });
+  });
+
   it('the recipient MUST NOT edit it: rename and publish are 404, nothing changes', async () => {
     expectError(await as('eva').patch(`/assets/${image}`, { name: 'x' }), 404, 'NOT_FOUND');
     expectError(await as('eva').post(`/assets/${image}/publish`, { licenseId: seed.licenses.cc0 }), 404, 'NOT_FOUND');
     expect((await as('jan').get(`/assets/${image}`).expect(200)).body.name).toBe('Trojúhelník');
   });
 
-  it('after the share is removed: 404 again', async () => {
+  it('after the share is removed: 404 again, and the copy stays', async () => {
+    const copy = (await as('eva').post(`/assets/${image}/copy`).expect(201)).body;
     await as('jan').delete(`/teacher-shares/${shareId}/recipients/${seed.users.eva}`).expect(204);
 
     expectError(await as('eva').get(`/assets/${image}`), 404, 'NOT_FOUND');
     expect((await content('eva', image)).status).toBe(404);
+    await as('eva').get(`/assets/${copy.id}`).expect(200);
+    await content('eva', copy.id).expect(200);
   });
 });
