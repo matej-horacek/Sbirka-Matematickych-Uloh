@@ -108,6 +108,7 @@ export class PrismaAssetsRepository implements AssetsRepository {
           OR: [
             { uploaded_by: userId },
             { publish_status: 'PUBLISHED' },
+            { teacher_share: { is: { recipients: { some: { user_id: userId } } } } },
           ],
         },
         include: ASSET_INCLUDE,

@@ -26,6 +26,10 @@ export interface ProblemFilter {
 export interface ProblemsRepository {
   /** A live (not soft-deleted) problem by id. */
   findById(id: number): Promise<ProblemRow | undefined>;
+  /**
+   * Whether `userId` is a recipient of a teacher share of this problem or of its parent set (parentId, if any).
+   */
+  isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean>;
   /** Live children of a set in position order (byte order, see comparePositions). */
   findChildren(parentId: number): Promise<ProblemRow[]>;
   /** Number of live children per parent id; parents without children map to 0. */

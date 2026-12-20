@@ -68,7 +68,7 @@ export class AssetsService {
     return { items: rows.map((r) => toAsset(r)), meta: { page: q.page, limit: q.limit, total } };
   }
 
-  /** GET /assets/{id}: the uploader, or anyone when it is a PUBLISHED public copy; otherwise 404. */
+  /** GET /assets/{id}: the uploader, anyone when it is a PUBLISHED public copy, or a share recipient; otherwise 404. */
   async get(user: CurrentUserData, id: number): Promise<Asset> {
     return this.detail(await this.findVisible(user, id), user);
   }
@@ -153,7 +153,7 @@ export class AssetsService {
 
   // ---------- helpers ----------
 
-  /** The uploader's live image or a PUBLISHED public copy; otherwise 404 (missing and foreign look the same). */
+  /** The uploader's live image, a PUBLISHED public copy, or one shared with the caller; otherwise 404 (missing and foreign look the same). */
   private async findVisible(user: CurrentUserData, id: number): Promise<AssetRow> {
     const row = await this.repo.findVisible(id, user.id);
     if (!row) throw ApiError.notFound();

@@ -170,3 +170,57 @@ GET {{base}}/chapters
 
 ###
 GET {{base}}/licenses
+
+### ---- Student links (log in as jan first) ----
+### Worksheets: Jan's "Lineární rovnice – opakování" UkLWZ, "Planimetrie – test" gbHJd; Eva's "Kvadratické rovnice" EfhxL.
+### Run in order: each request stores the link id for the next ones.
+
+### Student link: create one for 60 minutes (201; code = 10 Crockford characters)
+< {% request.variables.set("in1h", new Date(Date.now() + 60 * 60 * 1000).toISOString()); %}
+POST {{base}}/student-links
+X-Requested-With: XMLHttpRequest
+Content-Type: application/json
+
+{ "worksheetId": "UkLWZ", "expiresAt": "{{in1h}}", "label": "3.B úterý" }
+
+> {% client.global.set("linkId", response.body.id); client.global.set("linkCode", response.body.code); %}
+
+### Student link: one without expiry
+POST {{base}}/student-links
+X-Requested-With: XMLHttpRequest
+Content-Type: application/json
+
+{ "worksheetId": "UkLWZ", "expiresAt": null }
+
+### Student link: my active links for the worksheet
+GET {{base}}/student-links?worksheetId=UkLWZ
+
+### Student view (no login needed): the worksheet without results
+GET {{base}}/shared/{{linkCode}}
+
+### Student view: an unknown code -> 404
+GET {{base}}/shared/ZZZZZ-ZZZZZ
+
+### Student link: revoke the first one (204, repeating it is harmless)
+DELETE {{base}}/student-links/{{linkId}}
+X-Requested-With: XMLHttpRequest
+
+### Student view after the revoke -> 410 SHARE_EXPIRED
+GET {{base}}/shared/{{linkCode}}
+
+### Student link: all my links, revoked ones too (status REVOKED)
+GET {{base}}/student-links?status=ALL
+
+### Student link: Eva's worksheet -> 404 (missing and foreign look the same)
+POST {{base}}/student-links
+X-Requested-With: XMLHttpRequest
+Content-Type: application/json
+
+{ "worksheetId": "EfhxL", "expiresAt": null }
+
+### Student link: expiry more than 365 days ahead -> 400
+POST {{base}}/student-links
+X-Requested-With: XMLHttpRequest
+Content-Type: application/json
+
+{ "worksheetId": "UkLWZ", "expiresAt": "2099-01-01T00:00:00Z" }

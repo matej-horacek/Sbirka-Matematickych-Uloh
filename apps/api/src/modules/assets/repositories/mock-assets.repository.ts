@@ -46,11 +46,15 @@ export class MockAssetsRepository implements AssetsRepository {
   }
 
   async findVisible(id: number, userId: number): Promise<AssetRow | undefined> {
+    const sharedWithMe = (assetId: number) => {
+      const share = this.db.teacherShares.find((s) => s.assetId === assetId);
+      return !!share && this.db.shareRecipients.some((r) => r.shareId === share.id && r.userId === userId);
+    };
     const row = this.db.assets.find(
       (a) =>
         a.id === id &&
         a.deletedAt === null &&
-        (a.uploadedBy === userId || a.publishStatus === 'PUBLISHED'),
+        (a.uploadedBy === userId || a.publishStatus === 'PUBLISHED' || sharedWithMe(a.id)),
     );
     return row ? { ...row } : undefined;
   }

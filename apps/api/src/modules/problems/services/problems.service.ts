@@ -8,6 +8,7 @@ import type {
   ProblemPage,
   ProblemPatch,
   Publication,
+  SharedProblem,
 } from '@matematika/contracts';
 import { ErrorCode } from '@matematika/contracts';
 import type {
@@ -29,9 +30,9 @@ import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { contentFields } from '../domain/content-fields.js';
 import { parentMayHaveResult } from '../domain/set-rules.js';
-import { canView } from '../domain/visibility.js';
+import { canView, needsShareLookup } from '../domain/visibility.js';
 import type { ListProblemsQuery } from '../dto/list-problems.query.js';
-import { toDetail, toListItem, type ProblemLookups } from '../mappers/problem.mapper.js';
+import { toDetail, toListItem, toSharedProblem, type ProblemLookups } from '../mappers/problem.mapper.js';
 import {
   PROBLEMS_REPOSITORY,
   type AttachmentData,
@@ -322,6 +323,20 @@ export class ProblemsService {
     return out;
   }
 
+  /**
+   * Student view (anonymous student link): the live problems among `ids` in the student shape, without
+   * results. No visibility check: the student link decides access.
+   */
+  async sharedViewsByIds(ids: number[]): Promise<Map<number, SharedProblem>> {
+    const rows: { row: ProblemRow; children: ProblemRow[] }[] = [];
+    for (const id of ids) {
+      const row = await this.repo.findById(id);
+      if (row) rows.push({ row, children: await this.repo.findChildren(row.id) });
+    }
+    const lk = await this.lookups(rows.flatMap((r) => [r.row, ...r.children]));
+    return new Map(rows.map(({ row, children }) => [row.id, toSharedProblem(row, children, lk)]));
+  }
+
   /** Which of these ids are live problems (for worksheet item counts). */
   async liveIds(ids: number[]): Promise<Set<number>> {
     const live = new Set<number>();
@@ -335,10 +350,12 @@ export class ProblemsService {
     return ApiError.conflict(ErrorCode.LOCK_MISMATCH, 'Someone saved this problem in between. Reload and try again.');
   }
 
-  /** 404 when the problem doesn't exist or the caller can't see it. */
+  /** 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them). */
   private async findVisible(user: CurrentUserData, id: number): Promise<ProblemRow> {
     const row = await this.repo.findById(id);
-    if (!row || !canView(row, user.id)) throw ApiError.notFound();
+    if (!row) throw ApiError.notFound();
+    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, row.parentId, user.id));
+    if (!canView(row, user.id, shared)) throw ApiError.notFound();
     return row;
   }
 

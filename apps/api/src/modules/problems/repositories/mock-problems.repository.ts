@@ -27,6 +27,13 @@ export class MockProblemsRepository implements ProblemsRepository {
     return this.alive.find((p) => p.id === id);
   }
 
+  async isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean> {
+    const shareIds = this.db.teacherShares
+      .filter((s) => s.problemId !== null && (s.problemId === problemId || s.problemId === parentId))
+      .map((s) => s.id);
+    return this.db.shareRecipients.some((r) => shareIds.includes(r.shareId) && r.userId === userId);
+  }
+
   async findChildren(parentId: number): Promise<ProblemRow[]> {
     return this.alive
       .filter((p) => p.parentId === parentId)

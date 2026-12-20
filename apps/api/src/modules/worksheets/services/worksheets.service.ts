@@ -7,6 +7,7 @@ import type {
   WorksheetPage,
   WorksheetPatch,
   Publication,
+  SharedWorksheet,
 } from '@matematika/contracts';
 import { ErrorCode } from '@matematika/contracts';
 import type { PublishStatus, WorksheetRow } from '../../../database/mock-database.js';
@@ -21,9 +22,9 @@ import { toPublication } from '../../publication-links/mappers/publication.mappe
 import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
 import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
-import { canView } from '../domain/visibility.js';
+import { canView, needsShareLookup } from '../domain/visibility.js';
 import type { ListWorksheetsQuery } from '../dto/list-worksheets.query.js';
-import { toDetail, toListItem, type WorksheetLookups } from '../mappers/worksheet.mapper.js';
+import { toDetail, toListItem, toSharedWorksheet, type WorksheetLookups } from '../mappers/worksheet.mapper.js';
 import {
   WORKSHEETS_REPOSITORY,
   type NewWorksheet,
@@ -288,10 +289,25 @@ export class WorksheetsService {
     return index + 1;
   }
 
+  /**
+   * Student view (anonymous student link): the live worksheet with its live problems, without results,
+   * or undefined when the worksheet is deleted. No visibility check: the student link decides access.
+   */
+  async sharedView(id: number): Promise<SharedWorksheet | undefined> {
+    const row = await this.repo.findById(id);
+    if (!row) return undefined;
+    const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
+    const problems = await this.problems.sharedViewsByIds(ids);
+    const items = ids.flatMap((pid) => problems.get(pid) ?? []); // deleted problems are left out
+    return toSharedWorksheet(row, items, (await this.users.refsByIds([row.authorId])).get(row.authorId));
+  }
+
   /** 404 when the worksheet doesn't exist (or is deleted) or the caller can't see it. */
   private async findVisible(user: CurrentUserData, id: number): Promise<WorksheetRow> {
     const row = await this.repo.findById(id);
-    if (!row || !canView(row, user.id)) throw ApiError.notFound();
+    if (!row) throw ApiError.notFound();
+    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, user.id));
+    if (!canView(row, user.id, shared)) throw ApiError.notFound();
     return row;
   }
 

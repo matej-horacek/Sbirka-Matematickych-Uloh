@@ -132,6 +132,14 @@ export class PrismaProblemsRepository implements ProblemsRepository {
   }
 
   /** A live (not soft-deleted) problem by id. No visibility check: ProblemsService applies canView. */
+  async isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean> {
+    const ids = parentId === null ? [problemId] : [problemId, parentId];
+    const count = await this.prisma.db.teacher_share.count({
+      where: { problem_id: { in: ids }, recipients: { some: { user_id: userId } } },
+    });
+    return count > 0;
+  }
+
   async findById(id: number): Promise<ProblemRow | undefined> {
     const problem = await this.prisma.db.problem.findFirst({
       where: { id, deleted_at: null },

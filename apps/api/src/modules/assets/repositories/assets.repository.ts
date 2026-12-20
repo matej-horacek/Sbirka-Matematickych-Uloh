@@ -37,7 +37,7 @@ export interface AssetsRepository {
    * (D-55: never public copies), `'public'` = the PUBLISHED public copies of everyone.
    */
   findMany(filter: AssetListFilter, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }>;
-  /** The live asset if `userId` uploaded it or it is PUBLISHED; otherwise undefined. */
+  /** The live asset if `userId` uploaded it, it is PUBLISHED, or it is shared with them (teacher share); otherwise undefined. */
   findVisible(id: number, userId: number): Promise<AssetRow | undefined>;
   /** Live assets by id, no owner check (the publication service reads public copies). */
   findByIds(ids: number[]): Promise<AssetRow[]>;
