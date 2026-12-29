@@ -21,7 +21,7 @@ export async function getProblem(api: Api, who: Exclude<Login, 'none'>, id: stri
   return (await api.as(who).get(`/problems/${id}`).expect(200)).body;
 }
 
-/** A PRIVATE problem of `who`, published with the given licence (jan → PUBLISHED, eva → REVIEWING). */
+/** A PRIVATE problem of `who`, published with the given licence: the working row, with `publication` (D-25). */
 export async function createPublished(
   api: Api,
   who: 'jan' | 'eva',

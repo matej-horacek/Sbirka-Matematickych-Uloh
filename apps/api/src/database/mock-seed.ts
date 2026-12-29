@@ -4,6 +4,7 @@ import type {
   ContentSourceRow,
   LicenseRow,
   ProblemRow,
+  PublicationRow,
   TagRow,
   UserRow,
   WorksheetProblemRow,
@@ -32,6 +33,7 @@ function problem(p: Partial<ProblemRow> & Pick<ProblemRow, 'id' | 'name' | 'assi
     difficulty: null,
     publishStatus: 'PRIVATE',
     version: 1,
+    minorVersion: 0,
     lockVersion: 1,
     parentId: null,
     position: null,
@@ -53,6 +55,7 @@ function worksheet(w: Partial<WorksheetRow> & Pick<WorksheetRow, 'id' | 'name' |
     difficulty: null,
     publishStatus: 'PRIVATE',
     citationDisplay: 'INLINE',
+    licenseId: null,
     version: 1,
     lockVersion: 1,
     originalWorksheetId: null,
@@ -176,7 +179,7 @@ export function seed() {
       tagIds: [2],
       chapterIds: [1],
     }),
-    // Published problems that others can see and copy.
+    // D-25: public copies (4, 5) that others can see and copy. Their working rows are 8 and 9 (linked below).
     problem({
       id: 4,
       name: 'Obsah kruhu',
@@ -224,6 +227,35 @@ export function seed() {
       tagIds: [1],
       chapterIds: [2],
     }),
+    // The working rows of the public copies 4 and 5: PRIVATE, same content, already published (up to date).
+    problem({
+      id: 8,
+      name: 'Obsah kruhu',
+      assignment: 'Vypočítejte obsah kruhu o poloměru \\( r = 5\\,\\text{cm} \\).',
+      result: '\\( S = 25\\pi\\,\\text{cm}^2 \\)',
+      difficulty: 2,
+      authorId: 1,
+      source: { ...OWN, licenseId: 2 },
+      tagIds: [3],
+      chapterIds: [3],
+    }),
+    problem({
+      id: 9,
+      name: 'Pythagorova věta',
+      assignment: 'Odvěsny pravoúhlého trojúhelníku mají délky \\( 3 \\) a \\( 4 \\). Určete přeponu.',
+      result: '\\( c = 5 \\)',
+      difficulty: 1,
+      authorId: 2,
+      source: { ...OWN, licenseId: 1 },
+      tagIds: [3],
+      chapterIds: [3],
+    }),
+  ];
+
+  // D-54: working row → public copy.
+  const problemPublications: PublicationRow[] = [
+    { privateId: 8, publicId: 4, publishedAt: t0, updatedAt: t0 },
+    { privateId: 9, publicId: 5, publishedAt: t0, updatedAt: t0 },
   ];
 
   const worksheets: WorksheetRow[] = [
@@ -234,12 +266,12 @@ export function seed() {
     worksheet({ id: 3, name: 'Kvadratické rovnice', difficulty: 5, authorId: 2, tagIds: [2], chapterIds: [1] }),
   ];
 
-  // Jan's first worksheet holds two of his own problems: the set (1) first, then "Obsah kruhu" (4).
+  // Jan's first worksheet holds two of his own working problems: the set (1) first, then "Obsah kruhu" (8).
   // The second worksheet stays empty.
   const worksheetProblems: WorksheetProblemRow[] = [
     { worksheetId: 1, problemId: 1, position: positionAt(0) },
-    { worksheetId: 1, problemId: 4, position: positionAt(1) },
+    { worksheetId: 1, problemId: 8, position: positionAt(1) },
   ];
 
-  return { users, licenses, tags, chapters, problems, worksheets, worksheetProblems };
+  return { users, licenses, tags, chapters, problems, problemPublications, worksheets, worksheetProblems };
 }

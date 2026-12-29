@@ -88,45 +88,39 @@ describe('updateProblem PATCH /problems/{id}', () => {
       expect(pickContent(res.body)).toEqual(pickContent(p));
     });
 
-    it('a trusted author edits a PUBLISHED problem directly (200, stays PUBLISHED)', async () => {
+    it('a published problem: only the working row changes; the public copy waits for the next publish (D-25)', async () => {
       const { api, store } = ctx();
       const p = await createPublished(api, 'jan', seed.licenses.ccBy);
-      expect(p.status).toBe('PUBLISHED');
+      expect(p).toMatchObject({ status: 'PRIVATE', publication: { status: 'PUBLISHED', upToDate: true } });
       const res = await api
         .as('jan')
         .patch(`/problems/${p.id}`, { lockVersion: p.lockVersion, name: 'Opraveno' })
         .expect(200);
       expect(res.body).toMatchObject({
         name: 'Opraveno',
-        status: 'PUBLISHED',
+        status: 'PRIVATE',
         version: p.version + 1,
         lockVersion: p.lockVersion + 1,
+        publication: { publicId: p.publication.publicId, upToDate: false },
       });
-      await store.expectRecord('problems', p.id, { name: 'Opraveno', publishStatus: 'PUBLISHED' });
+      await store.expectRecord('problems', p.id, { name: 'Opraveno', publishStatus: 'PRIVATE' });
+      await store.expectRecord('problems', p.publication.publicId, { name: p.name, publishStatus: 'PUBLISHED' });
     });
   });
 
-  describe('202: published problem, author not trusted (review path, mock stores nothing yet)', () => {
-    it('eva (verified) edits her PUBLISHED problem → 202, returned and stored problem unchanged', async () => {
+  describe('a public copy is read-only, also for its author (D-25)', () => {
+    it.each([
+      ['jan', () => P.circle],
+      ['eva', () => P.pythagoras],
+    ] as const)('%s: PATCH on the own public copy → 403 FORBIDDEN, nothing changes', async (who, id) => {
       const { api, store } = ctx();
-      const before = await getProblem(api, 'eva', P.pythagoras);
-      const rowBefore = structuredClone(await store.expectRecord('problems', P.pythagoras));
-      const res = await api
-        .as('eva')
-        .patch(`/problems/${P.pythagoras}`, { lockVersion: before.lockVersion, name: 'Změna k revizi' })
-        .expect(202);
-      expect(res.body).toMatchObject({
-        name: before.name,
-        version: before.version,
-        lockVersion: before.lockVersion,
-        status: 'PUBLISHED',
-      });
-      await store.expectRecord('problems', P.pythagoras, {
-        name: rowBefore.name,
-        version: rowBefore.version,
-        lockVersion: rowBefore.lockVersion,
-        publishStatus: 'PUBLISHED',
-      });
+      const rowBefore = structuredClone(await store.expectRecord('problems', id()));
+      expectError(
+        await api.as(who).patch(`/problems/${id()}`, { lockVersion: rowBefore.lockVersion, name: 'x' }),
+        403,
+        'FORBIDDEN',
+      );
+      expect(await store.expectRecord('problems', id())).toEqual(rowBefore);
     });
   });
 
@@ -309,19 +303,21 @@ describe('updateProblem PATCH /problems/{id}', () => {
       expect(res.body).toMatchObject({ parentId: set.id, name: 'Upraveno', lockVersion: 2 });
       await store.expectRecord('problems', children[0], { name: 'Upraveno', lockVersion: 2 });
     });
-    // Not testable through the API tonight: "202 for a child of a PUBLISHED set by a non-trusted author".
-    // Only trusted teachers reach PUBLISHED (verified ones get REVIEWING), and a trusted author gets 200.
-    // Phase B (admin approval) makes this reachable.
+    // The 202 path (a published problem or set, author not trusted) is not reachable while there is no review:
+    // a working row is never PUBLISHED (D-60).
   });
 
   describe('another teacher and a child of a PUBLISHED set', () => {
     const fresh = useTestApp();
 
-    it('403 FORBIDDEN, child unchanged', async () => {
+    it('403 FORBIDDEN on a child of the public copy, child unchanged; the working child stays a 404', async () => {
       const { api, store } = fresh();
-      await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
-      expectError(await api.as('eva').patch(`/problems/${P.childA}`, { lockVersion: 1, name: 'x' }), 403, 'FORBIDDEN');
-      await store.expectRecord('problems', P.childA, { name: 'Rovnice a)', authorId: 1 });
+      const set = (await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200))
+        .body;
+      const publicChild = (await getProblem(api, 'eva', set.publication.publicId)).children[0].id;
+      expectError(await api.as('eva').patch(`/problems/${publicChild}`, { lockVersion: 1, name: 'x' }), 403, 'FORBIDDEN');
+      await store.expectRecord('problems', publicChild, { name: 'Rovnice a)', authorId: 1 });
+      expectError(await api.as('eva').patch(`/problems/${P.childA}`, { lockVersion: 1, name: 'x' }), 404, 'NOT_FOUND');
     });
   });
 });

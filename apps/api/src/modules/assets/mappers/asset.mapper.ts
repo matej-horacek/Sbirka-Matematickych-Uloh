@@ -1,4 +1,4 @@
-import type { Asset } from '@matematika/contracts';
+import type { Asset, Publication } from '@matematika/contracts';
 import type { AssetRow } from '../../../database/mock-database.js';
 import { encodeId } from '../../../common/utils/ids.js';
 
@@ -10,9 +10,11 @@ export function assetContentUrl(publicId: string): string {
   return `/api/v1/assets/${publicId}/content`;
 }
 
-export function toAsset(row: AssetRow): Asset {
+/** `publication` undefined = left out (lists, other teachers, public copies), null = never published. */
+export function toAsset(row: AssetRow, publication?: Publication | null): Asset {
   const id = encodeId(row.id);
   return {
+    ...(publication !== undefined && { publication }),
     id,
     name: row.name,
     mimeType: row.mimeType,

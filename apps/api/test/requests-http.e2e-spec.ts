@@ -89,8 +89,11 @@ describe('requests.http (baseline scenarios, in file order)', () => {
     // requests.http sends licenseId gbHJd = CC BY 4.0.
     const { api, store } = ctx();
     const res = await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
-    expect(res.body.status).toBe('PUBLISHED');
-    for (const k of await store.children(P.set)) expect(k.publishStatus).toBe('PUBLISHED');
+    // D-25: the set stays PRIVATE; its public copy (with public copies of the children) is PUBLISHED.
+    expect(res.body).toMatchObject({ status: 'PRIVATE', publication: { status: 'PUBLISHED' } });
+    const publicSet = res.body.publication.publicId;
+    await store.expectRecord('problems', publicSet, { publishStatus: 'PUBLISHED' });
+    for (const k of await store.children(publicSet)) expect(k.publishStatus).toBe('PUBLISHED');
   });
 
   it('8. Dissolve a set (children become standalone)', async () => {

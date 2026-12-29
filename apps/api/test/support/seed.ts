@@ -9,14 +9,18 @@ export const seed = {
     set: encodeId(1),
     childA: encodeId(2),
     childB: encodeId(3),
-    /** Jan's PUBLISHED "Obsah kruhu", licence CC BY 4.0, global tag/chapter. */
+    /** The PUBLISHED public copy of Jan's "Obsah kruhu" (D-25), licence CC BY 4.0, global tag/chapter. Read-only. */
     circle: encodeId(4),
-    /** Eva's PUBLISHED "Pythagorova věta", licence CC0. */
+    /** The PUBLISHED public copy of Eva's "Pythagorova věta", licence CC0. Read-only. */
     pythagoras: encodeId(5),
     /** Eva's PRIVATE "Soustava rovnic": invisible to everyone else. */
     evaPrivate: encodeId(6),
     /** Jan's PRIVATE LICENSED_USE problem under "Všechna práva vyhrazena" (publishing must fail). */
     textbook: encodeId(7),
+    /** Jan's working row of `circle` (PRIVATE, linked to it, up to date). What Jan edits and publishes. */
+    circleWorking: encodeId(8),
+    /** Eva's working row of `pythagoras` (PRIVATE, linked to it, up to date). */
+    pythagorasWorking: encodeId(9),
   },
   licenses: { cc0: encodeId(1), ccBy: encodeId(2), ccBySa: encodeId(3), allRightsReserved: encodeId(4) },
   tags: { linear: encodeId(1), quadratic: encodeId(2), geometry: encodeId(3), janPersonal: encodeId(4) },

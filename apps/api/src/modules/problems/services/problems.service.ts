@@ -7,23 +7,39 @@ import type {
   ProblemList,
   ProblemPage,
   ProblemPatch,
+  Publication,
+  SharedProblem,
 } from '@matematika/contracts';
 import { ErrorCode } from '@matematika/contracts';
-import type { ProblemRow, PublishStatus } from '../../../database/mock-database.js';
+import type {
+  AttachmentRow,
+  ProblemRevisionRow,
+  ProblemRow,
+  PublishStatus,
+} from '../../../database/mock-database.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { decodeId } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
+import { isUpToDate, isWorkingRow, WORKING_STATUSES } from '../../publication-links/domain/working-row.js';
+import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
+import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
 import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { contentFields } from '../domain/content-fields.js';
 import { parentMayHaveResult } from '../domain/set-rules.js';
-import { canView } from '../domain/visibility.js';
+import { canView, needsShareLookup } from '../domain/visibility.js';
 import type { ListProblemsQuery } from '../dto/list-problems.query.js';
-import { toDetail, toListItem, type ProblemLookups } from '../mappers/problem.mapper.js';
-import { PROBLEMS_REPOSITORY, type ProblemsRepository } from '../repositories/problems.repository.js';
+import { toDetail, toListItem, toSharedProblem, type ProblemLookups } from '../mappers/problem.mapper.js';
+import {
+  PROBLEMS_REPOSITORY,
+  type AttachmentData,
+  type NewProblem,
+  type NewProblemRevision,
+  type ProblemsRepository,
+} from '../repositories/problems.repository.js';
 import { ProblemCopiesService } from './problem-copies.service.js';
 import { ProblemRelationsService } from './problem-relations.service.js';
 import { ProblemSetsService } from './problem-sets.service.js';
@@ -44,6 +60,7 @@ export class ProblemsService {
     private readonly tags: TagsService,
     private readonly chapters: ChaptersService,
     private readonly licenses: LicensesService,
+    private readonly links: PublicationLinksService,
   ) {}
 
   // ---------- endpoints ----------
@@ -53,7 +70,10 @@ export class ProblemsService {
     const chapterIds = q.chapterId?.map(decodeId).filter((id): id is number => id !== null);
     const { rows, total } = await this.repo.findMany(
       {
-        ...(q.scope === 'mine' ? { authorId: user.id } : { publishStatus: 'PUBLISHED' }),
+        // D-55: mine = the caller's working rows, public = public copies that are PUBLISHED.
+        ...(q.scope === 'mine'
+          ? { authorId: user.id, publishStatuses: WORKING_STATUSES }
+          : { publishStatus: 'PUBLISHED' as const }),
         tagIds,
         chapterIds: chapterIds && (await this.chapters.withDescendants(chapterIds)),
         languageCode: q.language,
@@ -82,6 +102,7 @@ export class ProblemsService {
       authorId: user.id,
       publishStatus: 'PRIVATE',
       version: 1,
+      minorVersion: 0,
       lockVersion: 1,
       parentId: null,
       position: null,
@@ -153,6 +174,7 @@ export class ProblemsService {
       throw ApiError.conflict(ErrorCode.IS_SET_CHILD, 'Delete a set child through its parent.');
     }
     await this.repo.softDelete([row.id, ...(await this.repo.findChildren(row.id)).map((c) => c.id)]);
+    await this.withdrawPublicCopy(row.id);
   }
 
   async copy(user: CurrentUserData, id: number): Promise<ProblemDetail> {
@@ -208,8 +230,10 @@ export class ProblemsService {
   }
 
   // ---------- facade for other modules (publication) ----------
+  // Data access for the publication service, which makes the decisions. It writes public copies only through
+  // these, inside its own transaction (TransactionRunner).
 
-  /** The caller's own problem with its children; 404/403 like the endpoints. */
+  /** The caller's own WORKING problem with its children; 404/403 like the endpoints (a public copy → 403). */
   async findOwnWithChildren(
     user: CurrentUserData,
     id: number,
@@ -218,16 +242,51 @@ export class ProblemsService {
     return { problem, children: await this.repo.findChildren(problem.id) };
   }
 
-  /** Sets the status on the given problems and the licence on those that have none. */
-  async applyPublication(ids: number[], status: PublishStatus, licenseIdForUnlicensed: number | null): Promise<void> {
-    for (const id of ids) {
-      const row = (await this.repo.findById(id))!;
-      const source =
-        row.source.licenseId === null && licenseIdForUnlicensed !== null
-          ? { ...row.source, licenseId: licenseIdForUnlicensed }
-          : row.source;
-      await this.repo.update(id, { publishStatus: status, source });
+  /** The caller's own working problem; same rules as findOwn. */
+  async findOwnRow(user: CurrentUserData, id: number): Promise<ProblemRow> {
+    return this.findOwn(user, id);
+  }
+
+  /** Live problems by id (no visibility check); missing ids are left out. */
+  async rowsByIds(ids: number[]): Promise<Map<number, ProblemRow>> {
+    const out = new Map<number, ProblemRow>();
+    for (const id of new Set(ids)) {
+      const row = await this.repo.findById(id);
+      if (row) out.set(id, row);
     }
+    return out;
+  }
+
+  childrenOf(id: number): Promise<ProblemRow[]> {
+    return this.repo.findChildren(id);
+  }
+
+  attachmentsOf(problemIds: number[]): Promise<AttachmentRow[]> {
+    return this.repo.findAttachments(problemIds);
+  }
+
+  insertRow(data: NewProblem): Promise<ProblemRow> {
+    return this.repo.insert(data);
+  }
+
+  updateRow(id: number, data: Partial<ProblemRow>): Promise<ProblemRow> {
+    return this.repo.update(id, data);
+  }
+
+  setStatus(ids: number[], status: PublishStatus): Promise<unknown> {
+    return Promise.all(ids.map((id) => this.repo.update(id, { publishStatus: status })));
+  }
+
+  renumberChildren(parentId: number, orderedChildIds: number[]): Promise<void> {
+    return this.repo.renumberChildren(parentId, orderedChildIds);
+  }
+
+  replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void> {
+    return this.repo.replaceAttachments(problemId, rows);
+  }
+
+  insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow> {
+    return this.repo.insertRevision(data);
   }
 
   async detailFor(user: CurrentUserData, id: number): Promise<ProblemDetail> {
@@ -264,6 +323,20 @@ export class ProblemsService {
     return out;
   }
 
+  /**
+   * Student view (anonymous student link): the live problems among `ids` in the student shape, without
+   * results. No visibility check: the student link decides access.
+   */
+  async sharedViewsByIds(ids: number[]): Promise<Map<number, SharedProblem>> {
+    const rows: { row: ProblemRow; children: ProblemRow[] }[] = [];
+    for (const id of ids) {
+      const row = await this.repo.findById(id);
+      if (row) rows.push({ row, children: await this.repo.findChildren(row.id) });
+    }
+    const lk = await this.lookups(rows.flatMap((r) => [r.row, ...r.children]));
+    return new Map(rows.map(({ row, children }) => [row.id, toSharedProblem(row, children, lk)]));
+  }
+
   /** Which of these ids are live problems (for worksheet item counts). */
   async liveIds(ids: number[]): Promise<Set<number>> {
     const live = new Set<number>();
@@ -277,23 +350,54 @@ export class ProblemsService {
     return ApiError.conflict(ErrorCode.LOCK_MISMATCH, 'Someone saved this problem in between. Reload and try again.');
   }
 
-  /** 404 when the problem doesn't exist or the caller can't see it. */
+  /** 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them). */
   private async findVisible(user: CurrentUserData, id: number): Promise<ProblemRow> {
     const row = await this.repo.findById(id);
-    if (!row || !canView(row, user.id)) throw ApiError.notFound();
+    if (!row) throw ApiError.notFound();
+    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, row.parentId, user.id));
+    if (!canView(row, user.id, shared)) throw ApiError.notFound();
     return row;
   }
 
-  /** Author only: others get 403 on a published problem and 404 on a private one. */
+  /**
+   * Author only: others get 403 on a published problem and 404 on a private one. Only a working row: a public
+   * copy (the author's too) changes only by publishing its working row again (D-25), so it is a 403 as well.
+   */
   private async findOwn(user: CurrentUserData, id: number): Promise<ProblemRow> {
     const row = await this.findVisible(user, id);
     if (row.authorId !== user.id) throw ApiError.forbidden();
+    if (!isWorkingRow(row)) {
+      throw ApiError.forbidden('This is a public copy. Change your own problem and publish it again.');
+    }
     return row;
   }
 
   private async detail(row: ProblemRow, user: CurrentUserData): Promise<ProblemDetail> {
     const children = await this.repo.findChildren(row.id);
-    return toDetail(row, children, await this.lookups([row, ...children]), user.id);
+    return toDetail(row, children, await this.lookups([row, ...children]), user.id, await this.publication(row, user));
+  }
+
+  /**
+   * D-46: deleting a working row pulls its public copy (and the copy's children): WITHDRAWN, never deleted, so
+   * other teachers' copies and worksheets that point at it keep working.
+   */
+  private async withdrawPublicCopy(workingId: number): Promise<void> {
+    const link = await this.links.findByWorkingId('problem', workingId);
+    const publicCopy = link && (await this.repo.findById(link.publicId));
+    if (publicCopy?.publishStatus !== 'PUBLISHED') return; // never published, already pulled, or BLOCKED
+    for (const r of [publicCopy, ...(await this.repo.findChildren(publicCopy.id))]) {
+      if (r.publishStatus === 'PUBLISHED') await this.repo.update(r.id, { publishStatus: 'WITHDRAWN' });
+    }
+  }
+
+  /** The `publication` block: only for the author of a working row (undefined otherwise, so it is left out). */
+  private async publication(row: ProblemRow, user: CurrentUserData): Promise<Publication | null | undefined> {
+    if (row.authorId !== user.id || !isWorkingRow(row)) return undefined;
+    const link = await this.links.findByWorkingId('problem', row.id);
+    if (!link) return null;
+    const publicCopy = (await this.rowsByIds([link.publicId])).get(link.publicId);
+    if (!publicCopy) return null; // public copies are never deleted; a hand-edited database is no reason for a 500
+    return toPublication(link, publicCopy, isUpToDate(row.updatedAt, link.updatedAt));
   }
 
   /** Batch-loads everything the mapper needs: one lookup per related table. */

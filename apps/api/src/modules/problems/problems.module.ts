@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ChaptersModule } from '../chapters/chapters.module.js';
 import { LicensesModule } from '../licenses/licenses.module.js';
+import { PublicationLinksModule } from '../publication-links/publication-links.module.js';
 import { TagsModule } from '../tags/tags.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { ProblemsController } from './controllers/problems.controller.js';
@@ -14,7 +15,7 @@ import { ProblemSetsService } from './services/problem-sets.service.js';
 import { ProblemsService } from './services/problems.service.js';
 
 @Module({
-  imports: [UsersModule, TagsModule, ChaptersModule, LicensesModule],
+  imports: [UsersModule, TagsModule, ChaptersModule, LicensesModule, PublicationLinksModule],
   controllers: [ProblemsController],
   providers: [
     repositoryProvider(PROBLEMS_REPOSITORY, MockProblemsRepository, PrismaProblemsRepository),

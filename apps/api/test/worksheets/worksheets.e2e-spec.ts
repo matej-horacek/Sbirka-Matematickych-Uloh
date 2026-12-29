@@ -36,7 +36,7 @@ describe('worksheets: reads and rejected writes (shared app, seed untouched)', (
   it('getWorksheet: the author sees version and lockVersion, and the items in order', async () => {
     const res = await ctx().api.as('jan').get(`/worksheets/${W.linear}`).expect(200);
     expect(res.body).toMatchObject({ name: 'Lineární rovnice – opakování', status: 'PRIVATE', lockVersion: 1, itemCount: 2 });
-    expect(itemIds(res.body)).toEqual([P.set, P.circle]);
+    expect(itemIds(res.body)).toEqual([P.set, P.circleWorking]);
   });
 
   it('listWorksheets: itemCount counts the items', async () => {
@@ -110,7 +110,7 @@ describe('deleteWorksheet', () => {
 });
 
 // ---------- items ----------
-// Jan's "linear" worksheet holds [set (1), circle (4)], lockVersion 1, version 1.
+// Jan's "linear" worksheet holds [set (1), circleWorking (8)], lockVersion 1, version 1.
 
 describe('worksheet items: rejected requests (shared app, nothing changes)', () => {
   const ctx = useTestApp();
@@ -138,7 +138,7 @@ describe('worksheet items: rejected requests (shared app, nothing changes)', () 
 
   it('reorder: afterId equal to the item itself is 400, an item not in the worksheet is 404', async () => {
     const { api } = ctx();
-    const res = await api.as('jan').patch(`/worksheets/${W.linear}/items/${P.circle}`, { lockVersion: 1, afterId: P.circle });
+    const res = await api.as('jan').patch(`/worksheets/${W.linear}/items/${P.circleWorking}`, { lockVersion: 1, afterId: P.circleWorking });
     expectError(res, 400, 'VALIDATION_FAILED');
     const missing = await api.as('jan').patch(`/worksheets/${W.linear}/items/${P.textbook}`, { lockVersion: 1, afterId: null });
     expectError(missing, 404, 'NOT_FOUND');
@@ -146,15 +146,15 @@ describe('worksheet items: rejected requests (shared app, nothing changes)', () 
 
   it('remove: a missing If-Match is 400, a stale one is 412 LOCK_MISMATCH', async () => {
     const { api } = ctx();
-    expectError(await api.as('jan').delete(`/worksheets/${W.linear}/items/${P.circle}`), 400, 'VALIDATION_FAILED');
-    const stale = await api.as('jan').delete(`/worksheets/${W.linear}/items/${P.circle}`).set('If-Match', '"7"');
+    expectError(await api.as('jan').delete(`/worksheets/${W.linear}/items/${P.circleWorking}`), 400, 'VALIDATION_FAILED');
+    const stale = await api.as('jan').delete(`/worksheets/${W.linear}/items/${P.circleWorking}`).set('If-Match', '"7"');
     expectError(stale, 412, 'LOCK_MISMATCH');
   });
 
   it('nothing above changed the worksheet', async () => {
     const res = await ctx().api.as('jan').get(`/worksheets/${W.linear}`).expect(200);
     expect(res.body).toMatchObject({ lockVersion: 1, version: 1 });
-    expect(itemIds(res.body)).toEqual([P.set, P.circle]);
+    expect(itemIds(res.body)).toEqual([P.set, P.circleWorking]);
   });
 });
 
@@ -164,7 +164,7 @@ describe('addWorksheetItem: an own problem at the end', () => {
   it('adds it as a reference and raises version and lockVersion', async () => {
     const res = await ctx().api.as('jan').post(`/worksheets/${W.linear}/items`, { lockVersion: 1, problemId: P.textbook }).expect(200);
     expect(res.body).toMatchObject({ itemCount: 3, version: 2, lockVersion: 2 });
-    expect(itemIds(res.body)).toEqual([P.set, P.circle, P.textbook]); // the same id: a reference, no copy
+    expect(itemIds(res.body)).toEqual([P.set, P.circleWorking, P.textbook]); // the same id: a reference, no copy
   });
 });
 
@@ -176,7 +176,7 @@ describe('addWorksheetItem: afterId null', () => {
       .api.as('jan')
       .post(`/worksheets/${W.linear}/items`, { lockVersion: 1, problemId: P.textbook, afterId: null })
       .expect(200);
-    expect(itemIds(res.body)).toEqual([P.textbook, P.set, P.circle]);
+    expect(itemIds(res.body)).toEqual([P.textbook, P.set, P.circleWorking]);
   });
 });
 
@@ -201,9 +201,9 @@ describe('reorderWorksheetItem', () => {
   it('moves an item to the first place', async () => {
     const res = await ctx()
       .api.as('jan')
-      .patch(`/worksheets/${W.linear}/items/${P.circle}`, { lockVersion: 1, afterId: null })
+      .patch(`/worksheets/${W.linear}/items/${P.circleWorking}`, { lockVersion: 1, afterId: null })
       .expect(200);
-    expect(itemIds(res.body)).toEqual([P.circle, P.set]);
+    expect(itemIds(res.body)).toEqual([P.circleWorking, P.set]);
     expect(res.body).toMatchObject({ version: 2, lockVersion: 2 });
   });
 });
@@ -213,9 +213,9 @@ describe('removeWorksheetItem', () => {
 
   it('unlinks the item (200 with the worksheet); the problem itself stays', async () => {
     const { api } = ctx();
-    const res = await api.as('jan').delete(`/worksheets/${W.linear}/items/${P.circle}`).set('If-Match', '"1"').expect(200);
+    const res = await api.as('jan').delete(`/worksheets/${W.linear}/items/${P.circleWorking}`).set('If-Match', '"1"').expect(200);
     expect(itemIds(res.body)).toEqual([P.set]);
     expect(res.body).toMatchObject({ itemCount: 1, lockVersion: 2 });
-    await api.as('jan').get(`/problems/${P.circle}`).expect(200);
+    await api.as('jan').get(`/problems/${P.circleWorking}`).expect(200);
   });
 });

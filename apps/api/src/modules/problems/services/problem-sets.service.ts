@@ -5,7 +5,7 @@ import type { CurrentUserData } from '../../../common/decorators/current-user.de
 import { ApiError } from '../../../common/errors/api-error.js';
 import { decodeId } from '../../../common/utils/ids.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
-import { canView } from '../domain/visibility.js';
+import { canView, needsShareLookup } from '../domain/visibility.js';
 import { PROBLEMS_REPOSITORY, type ProblemsRepository } from '../repositories/problems.repository.js';
 import { ProblemCopiesService } from './problem-copies.service.js';
 
@@ -186,7 +186,9 @@ export class ProblemSetsService {
     const raw = body.problemId ?? body.copyFromId!;
     const id = decodeId(raw);
     const row = id === null ? undefined : await this.repo.findById(id);
-    if (!row || !canView(row, user.id)) throw ApiError.badRequest('The problem was not found.');
+    if (!row) throw ApiError.badRequest('The problem was not found.');
+    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, row.parentId, user.id));
+    if (!canView(row, user.id, shared)) throw ApiError.badRequest('The problem was not found.');
     return row;
   }
 }

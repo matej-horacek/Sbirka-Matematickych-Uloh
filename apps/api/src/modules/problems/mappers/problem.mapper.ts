@@ -4,6 +4,9 @@ import type {
   ProblemDetail,
   ProblemDetailCore,
   ProblemListItem,
+  Publication,
+  SharedProblem,
+  SharedSource,
   SourceRef,
   TagRef,
   UserRef,
@@ -39,6 +42,33 @@ function toSource(source: ContentSourceRow, lk: ProblemLookups): SourceRef {
   };
 }
 
+/** Student view: no licence note or display flags, and a teacher-only citation is left out entirely. */
+function toSharedSource(source: ContentSourceRow, lk: ProblemLookups): SharedSource {
+  return {
+    type: source.originType,
+    license: source.licenseId === null ? null : (lk.licenses.get(source.licenseId) ?? null),
+    ...(source.citationAudience === 'PUBLIC' && {
+      citation: source.originType === 'OWN' ? null : source.sourceCitationText,
+    }),
+  };
+}
+
+/**
+ * A problem as students see it through a student link. Built field by field (not from toListItem), so a
+ * new field on problems never reaches students by accident; there is deliberately no `result`.
+ */
+export function toSharedProblem(row: ProblemRow, children: ProblemRow[], lk: ProblemLookups): SharedProblem {
+  return {
+    id: encodeId(row.id),
+    name: row.name,
+    assignment: row.assignment,
+    difficulty: row.difficulty,
+    author: lk.users.get(row.authorId) ?? { id: encodeId(row.authorId), displayName: '?' },
+    source: toSharedSource(row.source, lk),
+    children: children.map((c) => ({ id: encodeId(c.id), name: c.name, assignment: c.assignment })),
+  };
+}
+
 export function toListItem(row: ProblemRow, lk: ProblemLookups): ProblemListItem {
   return {
     id: encodeId(row.id),
@@ -68,7 +98,14 @@ function toChild(row: ProblemRow, lk: ProblemLookups, viewerId: number): Problem
   return { ...toDetailCore(row, lk), ...(row.authorId === viewerId && { lockVersion: row.lockVersion }) };
 }
 
-export function toDetail(row: ProblemRow, children: ProblemRow[], lk: ProblemLookups, viewerId: number): ProblemDetail {
+/** `publication` undefined = left out (not the author, or not a working row), null = never published. */
+export function toDetail(
+  row: ProblemRow,
+  children: ProblemRow[],
+  lk: ProblemLookups,
+  viewerId: number,
+  publication?: Publication | null,
+): ProblemDetail {
   const authorOnly =
     row.authorId === viewerId
       ? {
@@ -76,6 +113,7 @@ export function toDetail(row: ProblemRow, children: ProblemRow[], lk: ProblemLoo
           version: row.version,
           lockVersion: row.lockVersion,
           originalId: encodeNullableId(row.originalProblemId),
+          ...(publication !== undefined && { publication }),
         }
       : {};
   return {

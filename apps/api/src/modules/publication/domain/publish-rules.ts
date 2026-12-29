@@ -1,8 +1,9 @@
-import type { PublishStatus, Role, TrustLevel } from '../../../database/mock-database.js';
+import type { Role, TrustLevel } from '../../../database/mock-database.js';
 
-/** Trusted teachers and admins publish directly; verified teachers go to review. */
-export function statusAfterPublish(trust: TrustLevel, role: Role): PublishStatus | null {
-  if (role === 'ADMIN' || trust === 'TRUSTED') return 'PUBLISHED';
-  if (trust === 'VERIFIED') return 'REVIEWING';
-  return null; // registered (unverified) teachers cannot publish
+/**
+ * D-60 (temporary, while there is no review): verified and trusted teachers and admins publish, and it applies at
+ * once. Registered (unverified) teachers cannot publish. When review comes, verified teachers go through it.
+ */
+export function mayPublish(trust: TrustLevel, role: Role): boolean {
+  return role === 'ADMIN' || trust === 'TRUSTED' || trust === 'VERIFIED';
 }

@@ -1,9 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { positionAt } from '../../../common/utils/position.js';
-import { MockDatabase, type ProblemRow } from '../../../database/mock-database.js';
+import {
+  MockDatabase,
+  type AttachmentRow,
+  type ProblemRevisionRow,
+  type ProblemRow,
+} from '../../../database/mock-database.js';
 import {
   comparePositions,
+  type AttachmentData,
   type NewProblem,
+  type NewProblemRevision,
   type ProblemFilter,
   type ProblemsRepository,
 } from './problems.repository.js';
@@ -18,6 +25,13 @@ export class MockProblemsRepository implements ProblemsRepository {
 
   async findById(id: number): Promise<ProblemRow | undefined> {
     return this.alive.find((p) => p.id === id);
+  }
+
+  async isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean> {
+    const shareIds = this.db.teacherShares
+      .filter((s) => s.problemId !== null && (s.problemId === problemId || s.problemId === parentId))
+      .map((s) => s.id);
+    return this.db.shareRecipients.some((r) => shareIds.includes(r.shareId) && r.userId === userId);
   }
 
   async findChildren(parentId: number): Promise<ProblemRow[]> {
@@ -39,6 +53,7 @@ export class MockProblemsRepository implements ProblemsRepository {
       .filter((p) => p.parentId === null)
       .filter((p) => filter.authorId === undefined || p.authorId === filter.authorId)
       .filter((p) => filter.publishStatus === undefined || p.publishStatus === filter.publishStatus)
+      .filter((p) => filter.publishStatuses === undefined || filter.publishStatuses.includes(p.publishStatus))
       .filter((p) => !filter.tagIds?.length || p.tagIds.some((t) => filter.tagIds!.includes(t)))
       .filter((p) => !filter.chapterIds?.length || p.chapterIds.some((c) => filter.chapterIds!.includes(c)))
       .filter((p) => filter.languageCode === undefined || p.languageCode === filter.languageCode)
@@ -84,5 +99,25 @@ export class MockProblemsRepository implements ProblemsRepository {
 
   async renumberChildren(_parentId: number, orderedChildIds: number[]): Promise<void> {
     for (const [i, id] of orderedChildIds.entries()) await this.update(id, { position: positionAt(i) });
+  }
+
+  async findAttachments(problemIds: number[]): Promise<AttachmentRow[]> {
+    return this.db.attachments
+      .filter((a) => problemIds.includes(a.problemId))
+      .sort((a, b) => a.problemId - b.problemId || comparePositions(a.position, b.position))
+      .map((a) => ({ ...a }));
+  }
+
+  async replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void> {
+    this.db.attachments = [
+      ...this.db.attachments.filter((a) => a.problemId !== problemId),
+      ...rows.map((r) => ({ ...r, problemId })),
+    ];
+  }
+
+  async insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow> {
+    const row: ProblemRevisionRow = { ...data, id: this.db.newProblemRevisionId(), createdAt: new Date() };
+    this.db.problemRevisions.push(row);
+    return { ...row };
   }
 }

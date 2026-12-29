@@ -64,16 +64,21 @@ describe('addSetChild POST /problems/{id}/children', () => {
       await store.expectRecord('problems', set.id, { lockVersion: 2 });
     });
 
-    it('the moved child takes the set’s status and, in a published set, the set’s licence', async () => {
+    it('into a published set: the child goes into the working set only (PRIVATE), the public copy is unchanged', async () => {
       const { api, store } = ctx();
       const set = await createPublished(api, 'jan', seed.licenses.ccBy);
       const p = await createProblem(api, 'jan'); // PRIVATE, no licence
-      await add('jan', set.id, { lockVersion: set.lockVersion, problemId: p.id }).expect(200);
-      await store.expectRecord('problems', p.id, {
-        publishStatus: 'PUBLISHED',
-        parentId: store.toDbId(set.id),
-        source: { licenseId: 2 },
-      });
+      const res = await add('jan', set.id, { lockVersion: set.lockVersion, problemId: p.id }).expect(200);
+      expect(res.body.publication).toMatchObject({ upToDate: false });
+      await store.expectRecord('problems', p.id, { publishStatus: 'PRIVATE', parentId: store.toDbId(set.id) });
+      expect(await store.children(set.publication.publicId)).toEqual([]);
+    });
+
+    it('into a public copy → 403 FORBIDDEN, also for its author (D-25)', async () => {
+      const { api, store } = ctx();
+      const p = await createProblem(api, 'jan');
+      expectError(await add('jan', P.circle, { lockVersion: 1, problemId: p.id }), 403, 'FORBIDDEN');
+      await store.expectRecord('problems', p.id, { parentId: null });
     });
   });
 
@@ -254,7 +259,7 @@ describe('addSetChild POST /problems/{id}/children', () => {
       [
         'move: your own problem, but not PRIVATE',
         'jan',
-        async () => ({ problemId: (await createPublished(ctx().api, 'jan', seed.licenses.cc0)).id }),
+        async () => ({ problemId: (await createPublished(ctx().api, 'jan', seed.licenses.cc0)).publication.publicId }),
       ],
       ['copy: the problem is a set', 'eva', async () => ({ copyFromId: (await buildSet(ctx().api, 'eva', 1)).set.id })],
       ['copy: the problem is the target itself', 'eva', async (target) => ({ copyFromId: target })],
@@ -270,18 +275,9 @@ describe('addSetChild POST /problems/{id}/children', () => {
       expect(await store.children(target.id)).toEqual([]);
     });
 
-    it('LICENSE_REQUIRED: copying a problem whose licence forbids publication into a PUBLISHED set', async () => {
-      const { api, store } = ctx();
-      const set = await createPublished(api, 'jan', seed.licenses.ccBy);
-      const count = await store.countRecords('problems');
-      expectError(
-        await add('jan', set.id, { lockVersion: set.lockVersion, copyFromId: P.textbook }),
-        409,
-        'LICENSE_REQUIRED',
-      );
-      expect(await store.countRecords('problems')).toBe(count);
-      expect(await store.children(set.id)).toEqual([]);
-    });
+    // LICENSE_REQUIRED for "copying into a PUBLISHED set" is not reachable while there is no review: a working set
+    // is never PUBLISHED (D-60). The licence is checked when the set is published (publish.e2e-spec.ts).
+
   });
 
   describe('auth and ownership', () => {

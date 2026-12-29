@@ -99,10 +99,14 @@ describe('dissolveSet POST /problems/{id}/dissolve', () => {
       expect(await store.children(P.set)).toHaveLength(2);
     });
 
-    it('403 FORBIDDEN for another teacher’s PUBLISHED set; nothing changes', async () => {
+    it('403 FORBIDDEN on a published set’s public copy, for another teacher and for its author; nothing changes', async () => {
       const { api, store } = ctx();
-      await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
-      expectError(await api.as('eva').post(`/problems/${P.set}/dissolve`), 403, 'FORBIDDEN');
+      const set = (await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200))
+        .body;
+      const publicSet = set.publication.publicId;
+      expectError(await api.as('eva').post(`/problems/${publicSet}/dissolve`), 403, 'FORBIDDEN');
+      expectError(await api.as('jan').post(`/problems/${publicSet}/dissolve`), 403, 'FORBIDDEN');
+      expect(await store.children(publicSet)).toHaveLength(2);
       expect(await store.children(P.set)).toHaveLength(2);
     });
 

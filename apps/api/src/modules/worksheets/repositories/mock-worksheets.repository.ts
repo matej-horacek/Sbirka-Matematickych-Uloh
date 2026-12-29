@@ -16,6 +16,11 @@ export class MockWorksheetsRepository implements WorksheetsRepository {
     return this.alive.find((p) => p.id === id);
   }
 
+  async isSharedWith(worksheetId: number, userId: number): Promise<boolean> {
+    const share = this.db.teacherShares.find((s) => s.worksheetId === worksheetId);
+    return !!share && this.db.shareRecipients.some((r) => r.shareId === share.id && r.userId === userId);
+  }
+
   async findByIds(ids: number[]): Promise<WorksheetRow[]> {
     return this.alive.filter((c) => ids.includes(c.id));
   }
@@ -24,6 +29,7 @@ export class MockWorksheetsRepository implements WorksheetsRepository {
     const matching = this.alive
       .filter((p) => filter.authorId === undefined || p.authorId === filter.authorId)
       .filter((p) => filter.publishStatus === undefined || p.publishStatus === filter.publishStatus)
+      .filter((p) => filter.publishStatuses === undefined || filter.publishStatuses.includes(p.publishStatus))
       .filter((p) => !filter.tagIds?.length || p.tagIds.some((t) => filter.tagIds!.includes(t)))
       .filter((p) => !filter.chapterIds?.length || p.chapterIds.some((c) => filter.chapterIds!.includes(c)))
       .filter((p) => filter.languageCode === undefined || p.languageCode === filter.languageCode)

@@ -1,8 +1,15 @@
-import type {AssetRow} from '../../../database/mock-database.js';
+import type {AssetRow, PublishStatus} from '../../../database/mock-database.js';
 
-export type NewAsset = Omit<AssetRow, 'id' | 'createdAt'>;
+/** A new upload is always a PRIVATE working row without a content_source; the repository sets both. */
+export type NewAsset = Omit<AssetRow, 'id' | 'createdAt' | 'publishStatus' | 'source'>;
+
+/** A public copy (D-58): everything is given, including its status and its own source. */
+export type NewAssetCopy = Omit<AssetRow, 'id' | 'createdAt'>;
 
 export const ASSETS_REPOSITORY = Symbol('ASSETS_REPOSITORY');
+
+/** Which list: one user's own library, or the public library. */
+export type AssetListFilter = { uploadedBy: number } | 'public';
 
 // export interface AssetFilter {
 //   authorId?: number;
@@ -25,7 +32,18 @@ export interface AssetsRepository {
   softDelete(id: number, userId: number): Promise<boolean>;
   /** Renames an asset `userId` uploaded. Undefined when there is no such asset (missing, foreign or deleted). */
   rename(id: number, userId: number, name: string): Promise<AssetRow | undefined>;
-  /** One page of the user's assets that are not soft-deleted, newest first. */
-  findMany(userId: number, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }>;
+  /**
+   * One page of live (not soft-deleted) assets, newest first: `{ uploadedBy }` = that user's working assets
+   * (D-55: never public copies), `'public'` = the PUBLISHED public copies of everyone.
+   */
+  findMany(filter: AssetListFilter, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }>;
+  /** The live asset if `userId` uploaded it, it is PUBLISHED, or it is shared with them (teacher share); otherwise undefined. */
+  findVisible(id: number, userId: number): Promise<AssetRow | undefined>;
+  /** Live assets by id, no owner check (the publication service reads public copies). */
+  findByIds(ids: number[]): Promise<AssetRow[]>;
+  /** A public copy: shares the stored file of its working row; its source is a new content_source row. */
+  insertCopy(data: NewAssetCopy): Promise<AssetRow>;
+  /** Patches a public copy's name and status. */
+  update(id: number, data: Partial<Pick<AssetRow, 'name' | 'publishStatus'>>): Promise<AssetRow>;
 
 }
