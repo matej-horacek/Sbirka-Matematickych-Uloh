@@ -30,12 +30,19 @@ describe('deleteProblem DELETE /problems/{id}', () => {
       expectError(await api.as('eva').delete(`/problems/${p.id}`), 404, 'NOT_FOUND');
     });
 
-    it('a trusted author may delete a PUBLISHED problem; it leaves the public list', async () => {
+    it('deleting a published working row pulls its public copy (D-46): WITHDRAWN, not deleted', async () => {
       const { api, store } = ctx();
-      await api.as('jan').delete(`/problems/${P.circle}`).expect(204);
-      await store.expectDeleted('problems', P.circle);
+      await api.as('jan').delete(`/problems/${P.circleWorking}`).expect(204);
+      await store.expectDeleted('problems', P.circleWorking);
+      await store.expectRecord('problems', P.circle, { publishStatus: 'WITHDRAWN', deletedAt: null });
       const pub = await api.as('eva').get('/problems?scope=public').expect(200);
       expect(ids(pub.body.items)).not.toContain(P.circle);
+    });
+
+    it('the public copy itself cannot be deleted, also by its author → 403 FORBIDDEN', async () => {
+      const { api, store } = ctx();
+      expectError(await api.as('eva').delete(`/problems/${P.pythagoras}`), 403, 'FORBIDDEN');
+      await store.expectRecord('problems', P.pythagoras, { publishStatus: 'PUBLISHED', deletedAt: null });
     });
   });
 

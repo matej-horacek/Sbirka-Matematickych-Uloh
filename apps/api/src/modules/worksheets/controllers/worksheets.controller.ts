@@ -22,7 +22,7 @@ import { WorksheetsService } from '../services/worksheets.service.js';
 export class WorksheetsController {
   constructor(private readonly worksheets: WorksheetsService) {}
 
-  /** listWorksheets – any logged-in teacher; only their own worksheets. */
+  /** listWorksheets – any logged-in teacher; scope=mine (own working worksheets) or public (published ones). */
   @Get()
   async list(
     @CurrentUser() user: CurrentUserData,
@@ -61,6 +61,12 @@ export class WorksheetsController {
   @HttpCode(204)
   async remove(@CurrentUser() user: CurrentUserData, @Param('id', ParseIdPipe) id: number): Promise<void> {
     await this.worksheets.remove(user, id);
+  }
+
+  /** copyWorksheet – 201: your own new worksheet from copies of its problems. Anyone who can see it, else 404. */
+  @Post(':id/copy')
+  async copy(@CurrentUser() user: CurrentUserData, @Param('id', ParseIdPipe) id: number): Promise<WorksheetDetail> {
+    return this.worksheets.copy(user, id);
   }
 
   /** addWorksheetItem – author only. 200 (not 201) with the whole worksheet. */

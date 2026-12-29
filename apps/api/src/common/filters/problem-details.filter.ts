@@ -10,9 +10,11 @@ const TITLES: Record<number, string> = {
   403: 'Forbidden',
   404: 'Not Found',
   409: 'Conflict',
+  410: 'Gone',
   412: 'Precondition Failed',
   413: 'Content Too Large',
   415: 'Unsupported Media Type',
+  429: 'Too Many Requests',
   500: 'Internal Server Error',
   501: 'Not Implemented',
 };
@@ -45,6 +47,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       status = exception.getStatus();
       code = exception.code;
       detail = exception.detail;
+      for (const [name, value] of Object.entries(exception.headers)) res.setHeader(name, value);
     } else if (exception instanceof HttpException) {
       // Errors raised by Nest itself, e.g. an unknown route (404) or malformed JSON (400).
       status = exception.getStatus();

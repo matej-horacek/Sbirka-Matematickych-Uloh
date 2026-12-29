@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Headers,
   Param,
   Patch,
@@ -59,7 +61,7 @@ export class AssetsController {
     return this.assets.upload(image, user.id, body.name);
   }
 
-  /** listAssets – your own library, newest first. */
+  /** listAssets – your own library (scope=mine, default) or the public library (scope=public), newest first. */
   @Get()
   async getAllAssets(
     @CurrentUser() user: CurrentUserData,
@@ -82,6 +84,19 @@ export class AssetsController {
     @Body(new ZodValidationPipe(updateAssetBody)) body: UpdateAssetBody,
   ): Promise<Asset> {
     return this.assets.rename(user, id, body);
+  }
+
+  /** deleteAsset – soft delete; uploader only, otherwise 404. 204 with no body. */
+  @Delete(':id')
+  @HttpCode(204)
+  async delete(@CurrentUser() user: CurrentUserData, @Param('id', ParseIdPipe) id: number): Promise<void> {
+    await this.assets.delete(user, id);
+  }
+
+  /** copyAsset – 201: your own new image (same stored file). Anyone who can see the image, otherwise 404. */
+  @Post(':id/copy')
+  async copy(@CurrentUser() user: CurrentUserData, @Param('id', ParseIdPipe) id: number): Promise<Asset> {
+    return this.assets.copy(user, id);
   }
 
   /** getAssetContent – the image bytes for <img src>. 304 when the browser's cached copy (ETag) is still valid. */
@@ -109,4 +124,6 @@ export class AssetsController {
       disposition: `${query.download ? 'attachment' : 'inline'}; filename="${result.filename}"`,
     });
   }
+
+
 }

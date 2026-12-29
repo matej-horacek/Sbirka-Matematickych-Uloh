@@ -1,12 +1,18 @@
 import type {
+  AssetRow,
+  AttachmentRow,
   ChapterRow,
   LicenseRow,
   MockDatabase,
+  ProblemRevisionRow,
   ProblemRow,
+  PublishStatus,
   TagRow,
   UserRow,
+  WorksheetRow,
 } from '../../src/database/mock-database.js';
 import { decodeId } from '../../src/common/utils/ids.js';
+import { comparePositions } from '../../src/common/utils/position.js';
 
 /**
  * StoreProbe: what the tests may ask the data store directly.
@@ -26,7 +32,12 @@ export interface Rows {
   chapters: ChapterRow;
   licenses: LicenseRow;
   users: UserRow;
+  worksheets: WorksheetRow;
+  assets: AssetRow;
 }
+
+/** Collections with a publish status (working rows and public copies). */
+export type Publishable = 'problems' | 'worksheets' | 'assets';
 export type Collection = keyof Rows;
 export type Id = string | number;
 export type Where<C extends Collection> = Partial<Rows[C]> | ((row: Rows[C]) => boolean);
@@ -55,6 +66,18 @@ export interface StoreProbe {
   children(parentId: Id): Promise<Rows['problems'][]>;
   /** Turns a Sqid from an API response into the store's integer id (throws on an invalid id). */
   toDbId(id: Id): number;
+  /** A worksheet's item problem ids, in order (deleted problems included). */
+  worksheetItems(worksheetId: Id): Promise<number[]>;
+  /** A problem's attachments, in position order. */
+  attachments(problemId: Id): Promise<AttachmentRow[]>;
+  /** A problem's revisions, oldest first. */
+  revisions(problemId: Id): Promise<ProblemRevisionRow[]>;
+
+  // Arrange: states the API cannot reach yet. Use sparingly, and say why at the call site.
+  /** Sets a publish status directly (moderation, e.g. BLOCKED, has no endpoint yet). */
+  setPublishStatus(collection: Publishable, id: Id, status: PublishStatus): Promise<void>;
+  /** Attaches an image to a problem (the attachment endpoints are not built yet, D-53). */
+  attach(problemId: Id, assetId: Id, position?: string): Promise<void>;
 }
 
 export class MockStoreProbe implements StoreProbe {
@@ -125,6 +148,43 @@ export class MockStoreProbe implements StoreProbe {
               Object.entries(where).every(([k, v]) => isEqual((row as unknown as Record<string, unknown>)[k], v));
     return this.rows(collection).filter((r) => (options.includeDeleted || !MockStoreProbe.isDeleted(r)) && match(r))
       .length;
+  }
+
+  async worksheetItems(worksheetId: Id) {
+    const wid = this.toDbId(worksheetId);
+    return this.db.worksheetProblems
+      .filter((i) => i.worksheetId === wid)
+      .sort((a, b) => comparePositions(a.position, b.position))
+      .map((i) => i.problemId);
+  }
+
+  async attachments(problemId: Id) {
+    const pid = this.toDbId(problemId);
+    return this.db.attachments
+      .filter((a) => a.problemId === pid)
+      .sort((a, b) => comparePositions(a.position, b.position))
+      .map((a) => ({ ...a }));
+  }
+
+  async revisions(problemId: Id) {
+    const pid = this.toDbId(problemId);
+    return this.db.problemRevisions.filter((r) => r.problemId === pid).sort((a, b) => a.id - b.id);
+  }
+
+  async setPublishStatus(collection: Publishable, id: Id, status: PublishStatus) {
+    const row = await this.find(collection, id);
+    if (!row) throw new Error(`StoreProbe: no ${collection} row #${this.toDbId(id)}`);
+    row.publishStatus = status;
+  }
+
+  async attach(problemId: Id, assetId: Id, position = 'a0') {
+    this.db.attachments.push({
+      problemId: this.toDbId(problemId),
+      assetId: this.toDbId(assetId),
+      position,
+      placement: 'BELOW',
+      size: 'M',
+    });
   }
 
   async children(parentId: Id) {

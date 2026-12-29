@@ -1,7 +1,8 @@
 import {z} from "zod";
 
-/** GET /assets: only paging (the contract has no scope; the list is always your own library). */
+/** GET /assets: scope=mine (default) is your own library, scope=public the published images of everyone. */
 export const listAssetsQuery = z.object({
+  scope: z.enum(['mine', 'public']).default('mine'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });

@@ -1,3 +1,4 @@
+import { encodeId } from '../../src/common/utils/ids.js';
 import { useTestApp } from '../support/app.js';
 import { expectError, ids } from '../support/expect.js';
 import { buildSet, createProblem, getProblem } from '../support/factory.js';
@@ -74,15 +75,23 @@ describe('removeSetChild DELETE /problems/{id}/children/{childId}', () => {
         .expect(200);
     });
 
-    it('a child of a PUBLISHED set becomes PRIVATE when taken out', async () => {
+    it('from a published set: the public copy keeps the child until the next publish, which withdraws it', async () => {
       const { api, store } = ctx();
       const { set, children } = await buildSet(api, 'jan', 2);
       const pub = (
         await api.as('jan').post(`/problems/${set.id}/publish`, { licenseId: seed.licenses.ccBy }).expect(200)
       ).body;
+      const publicSet = pub.publication.publicId;
+      const [publicGone, publicKept] = (await store.children(publicSet)).map((c) => c.id);
+
       await takeOut('jan', set.id, children[0], etag(pub.lockVersion)).expect(200);
       await store.expectRecord('problems', children[0], { publishStatus: 'PRIVATE', parentId: null });
-      await store.expectRecord('problems', set.id, { publishStatus: 'PUBLISHED' });
+      expect(await store.children(publicSet)).toHaveLength(2); // the public copy is not touched yet
+
+      await api.as('jan').post(`/problems/${set.id}/publish`).expect(200);
+      expect((await store.children(publicSet)).map((c) => c.id)).toEqual([publicKept]);
+      // D-25: the public child survives (others' copies may point at it), out of the set and withdrawn.
+      await store.expectRecord('problems', publicGone, { parentId: null, publishStatus: 'WITHDRAWN', deletedAt: null });
     });
 
     it('taken out, then deleted with DELETE /problems/{childId} (the documented two-step delete)', async () => {
@@ -171,14 +180,21 @@ describe('removeSetChild DELETE /problems/{id}/children/{childId}', () => {
       await store.expectRecord('problems', seed.problems.childA, { parentId: 1 });
     });
 
-    it('403 on another teacher’s PUBLISHED set; nothing changes', async () => {
+    it('403 on a published set’s public copy, for another teacher and its author; nothing changes', async () => {
       const { api, store } = ctx();
-      const { set, children } = await buildSet(api, 'jan', 1);
+      const { set } = await buildSet(api, 'jan', 1);
       const pub = (
         await api.as('jan').post(`/problems/${set.id}/publish`, { licenseId: seed.licenses.ccBy }).expect(200)
       ).body;
-      expectError(await takeOut('eva', set.id, children[0], etag(pub.lockVersion)), 403, 'FORBIDDEN');
-      await store.expectRecord('problems', children[0], { parentId: store.toDbId(set.id), publishStatus: 'PUBLISHED' });
+      const publicSet = pub.publication.publicId;
+      const [publicChild] = await store.children(publicSet);
+      for (const who of ['eva', 'jan'] as const) {
+        expectError(await takeOut(who, publicSet, encodeId(publicChild.id), etag(1)), 403, 'FORBIDDEN');
+      }
+      await store.expectRecord('problems', publicChild.id, {
+        parentId: store.toDbId(publicSet),
+        publishStatus: 'PUBLISHED',
+      });
     });
   });
 });

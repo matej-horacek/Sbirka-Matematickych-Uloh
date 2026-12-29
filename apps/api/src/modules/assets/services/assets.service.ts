@@ -3,9 +3,16 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDisk, StorageDisk, StorageFileNotFoundError } from '@nestjs/storage';
-import type { Asset, AssetPage } from '@matematika/contracts';
-import { ASSETS_REPOSITORY, type AssetsRepository } from '../repositories/assets.repository.js';
-import type { AssetRow } from '../../../database/mock-database.js';
+import type { Asset, AssetPage, Publication } from '@matematika/contracts';
+import {
+  ASSETS_REPOSITORY,
+  type AssetsRepository,
+  type NewAssetCopy,
+} from '../repositories/assets.repository.js';
+import type { AssetRow, PublishStatus } from '../../../database/mock-database.js';
+import { isWorkingRow } from '../../publication-links/domain/working-row.js';
+import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
+import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
 import type { UploadedImage } from '../../../common/pipes/file-type.pipe.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import type { ListAssetsQuery } from '../dto/list-assets.query.js';
@@ -13,6 +20,9 @@ import { nameFromFilename, type UpdateAssetBody } from '../dto/asset-name.js';
 import { toAsset } from '../mappers/asset.mapper.js';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { encodeId } from '../../../common/utils/ids.js';
+import { sourceForCopy } from '../../problems/domain/copy-rules.js';
+import { OWN_SOURCE } from '../../publication/domain/source-rules.js';
+import { UsersService } from '../../users/services/users.service.js';
 
 /** What GET /assets/{id}/content sends: either "your cached copy is still good" or the file itself. */
 export type AssetContent =
@@ -26,6 +36,8 @@ export class AssetsService {
   constructor(
     @Inject(ASSETS_REPOSITORY) private readonly repo: AssetsRepository,
     @InjectDisk() private readonly disk: StorageDisk,
+    private readonly links: PublicationLinksService,
+    private readonly users: UsersService,
   ) {}
 
   /**
@@ -47,29 +59,68 @@ export class AssetsService {
         uploadedBy: userId,
         deletedAt: null,
       });
-      return toAsset(row);
+      return toAsset(row, null); // a new image was never published
     } catch (err) {
       await this.disk.delete(storageKey).catch(() => {}); // don't leave an orphan file
       throw err;
     }
   }
 
-  /** GET /assets: one page of the user's own library, newest first. */
+  /**
+   * POST /assets/{id}/copy: anyone who can see the image gets a new working image of their own (PRIVATE) that
+   * shares the stored file (D-58: files are never duplicated). Same rule as copying a problem: an image without a
+   * source counts as OWN; OWN → LICENSED_USE citing the uploader, the licence is inherited. Copying your own image
+   * keeps your source (none stays none).
+   */
+  async copy(user: CurrentUserData, id: number): Promise<Asset> {
+    const original = await this.findVisible(user, id);
+    const callerOwns = original.uploadedBy === user.id;
+    let source = original.source;
+    if (!callerOwns || source !== null) {
+      const uploader = (await this.users.refsByIds([original.uploadedBy])).get(original.uploadedBy);
+      source = sourceForCopy(original.source ?? OWN_SOURCE, uploader?.displayName ?? '?', callerOwns);
+    }
+    const row = await this.repo.insertCopy({
+      storageKey: original.storageKey,
+      name: original.name,
+      mimeType: original.mimeType,
+      sizeBytes: original.sizeBytes,
+      sha256: original.sha256,
+      status: original.status,
+      uploadedBy: user.id,
+      publishStatus: 'PRIVATE',
+      source,
+      deletedAt: null,
+    });
+    return toAsset(row, null); // a new working image was never published
+  }
+
+  /** GET /assets: one page of the user's own library (scope=mine) or of the public library (scope=public). */
   async getAllAssets(user: CurrentUserData, q: ListAssetsQuery): Promise<AssetPage> {
-    const { rows, total } = await this.repo.findMany(user.id, q.page, q.limit);
-    return { items: rows.map(toAsset), meta: { page: q.page, limit: q.limit, total } };
+    const filter = q.scope === 'public' ? 'public' : { uploadedBy: user.id };
+    const { rows, total } = await this.repo.findMany(filter, q.page, q.limit);
+    return { items: rows.map((r) => toAsset(r)), meta: { page: q.page, limit: q.limit, total } };
   }
 
-  /** GET /assets/{id}: uploader only, anyone else gets 404. */
+  /** GET /assets/{id}: the uploader, anyone when it is a PUBLISHED public copy, or a share recipient; otherwise 404. */
   async get(user: CurrentUserData, id: number): Promise<Asset> {
-    return toAsset(await this.findOwn(user, id));
+    return this.detail(await this.findVisible(user, id), user);
   }
 
-  /** PATCH /assets/{id}: renames; uploader only, anyone else gets 404. */
+  /** PATCH /assets/{id}: renames a working image; uploader only (404 otherwise), a public copy → 403. */
   async rename(user: CurrentUserData, id: number, body: UpdateAssetBody): Promise<Asset> {
+    await this.findOwnWorking(user, id);
     const row = await this.repo.rename(id, user.id, body.name);
     if (!row) throw ApiError.notFound();
-    return toAsset(row);
+    return this.detail(row, user);
+  }
+
+  /**
+   * DELETE /assets/{id}: soft delete (deleted_at); uploader only, anyone else gets 404.
+   * The file stays on the disk for a later cleanup. Attachments are not handled yet.
+   */
+  async delete(user: CurrentUserData, id: number): Promise<void> {
+    if (!(await this.repo.softDelete(id, user.id))) throw ApiError.notFound();
   }
 
   /**
@@ -77,7 +128,7 @@ export class AssetsService {
    * is a stable ETag: when the browser already has it (If-None-Match), the file is not opened at all.
    */
   async content(user: CurrentUserData, id: number, ifNoneMatch: string | undefined): Promise<AssetContent> {
-    const row = await this.findOwn(user, id);
+    const row = await this.findVisible(user, id);
     const etag = `"${row.sha256}"`;
     if (etagMatches(ifNoneMatch, etag)) return { notModified: true, etag };
 
@@ -101,11 +152,61 @@ export class AssetsService {
     };
   }
 
-  /** The asset if `user` uploaded it and it is not deleted; otherwise 404 (missing and foreign look the same). */
-  private async findOwn(user: CurrentUserData, id: number): Promise<AssetRow> {
+  // ---------- facade for other modules (publication) ----------
+
+  /** The caller's own working image: 404 when missing or foreign, 403 on a public copy. */
+  async findOwnWorking(user: CurrentUserData, id: number): Promise<AssetRow> {
     const row = await this.repo.findById(id, user.id);
     if (!row) throw ApiError.notFound();
+    if (!isWorkingRow(row)) {
+      throw ApiError.forbidden('This is a public copy. Change your own image and publish it again.');
+    }
     return row;
+  }
+
+  /** Live images by id (no owner check); missing ids are left out. */
+  async rowsByIds(ids: number[]): Promise<Map<number, AssetRow>> {
+    return new Map((await this.repo.findByIds([...new Set(ids)])).map((a) => [a.id, a]));
+  }
+
+  insertCopy(data: NewAssetCopy): Promise<AssetRow> {
+    return this.repo.insertCopy(data);
+  }
+
+  updateRow(id: number, data: Partial<Pick<AssetRow, 'name' | 'publishStatus'>>): Promise<AssetRow> {
+    return this.repo.update(id, data);
+  }
+
+  setStatus(id: number, status: PublishStatus): Promise<AssetRow> {
+    return this.repo.update(id, { publishStatus: status });
+  }
+
+  async detailFor(user: CurrentUserData, id: number): Promise<Asset> {
+    return this.get(user, id);
+  }
+
+  // ---------- helpers ----------
+
+  /** The uploader's live image, a PUBLISHED public copy, or one shared with the caller; otherwise 404 (missing and foreign look the same). */
+  private async findVisible(user: CurrentUserData, id: number): Promise<AssetRow> {
+    const row = await this.repo.findVisible(id, user.id);
+    if (!row) throw ApiError.notFound();
+    return row;
+  }
+
+  private async detail(row: AssetRow, user: CurrentUserData): Promise<Asset> {
+    return toAsset(row, await this.publication(row, user));
+  }
+
+  /** The `publication` block: only for the uploader of a working image. Up to date = same name (D-58). */
+  private async publication(row: AssetRow, user: CurrentUserData): Promise<Publication | null | undefined> {
+    if (row.uploadedBy !== user.id || !isWorkingRow(row)) return undefined;
+    const link = await this.links.findByWorkingId('asset', row.id);
+    if (!link) return null;
+    const publicCopy = (await this.rowsByIds([link.publicId])).get(link.publicId);
+    if (!publicCopy) return null;
+    // Images have no version (a file never changes): 1 stands for "the only one".
+    return toPublication(link, { ...publicCopy, version: 1 }, publicCopy.name === row.name);
   }
 }
 

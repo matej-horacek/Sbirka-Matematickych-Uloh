@@ -1,6 +1,9 @@
 import type {
   ChapterRef,
   ProblemDetail,
+  Publication,
+  SharedProblem,
+  SharedWorksheet,
   TagRef,
   UserRef,
   WorksheetDetail,
@@ -36,6 +39,17 @@ export function toListItem(row: WorksheetRow, lk: WorksheetLookups): WorksheetLi
   };
 }
 
+/** A worksheet as students see it through a student link: only what is needed to show and print it. */
+export function toSharedWorksheet(row: WorksheetRow, items: SharedProblem[], author: UserRef | undefined): SharedWorksheet {
+  return {
+    name: row.name,
+    language: row.languageCode,
+    difficulty: row.difficulty,
+    author: author ?? { id: encodeId(row.authorId), displayName: '?' },
+    items,
+  };
+}
+
 /**
  * `items` are the worksheet's live problems in worksheet order (the service leaves out deleted ones).
  * version and lockVersion are for the author only, like on problems.
@@ -45,6 +59,7 @@ export function toDetail(
   items: ProblemDetail[],
   lk: WorksheetLookups,
   viewerId: number,
+  publication?: Publication | null,
 ): WorksheetDetail {
   return {
     ...toListItem(row, lk),
@@ -53,6 +68,8 @@ export function toDetail(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     ...(row.authorId === viewerId && { version: row.version, lockVersion: row.lockVersion }),
+    // undefined = left out (not the author, or a public copy), null = never published.
+    ...(publication !== undefined && { publication }),
     items: items.map((problem) => ({ kind: 'PROBLEM' as const, problem })),
   };
 }

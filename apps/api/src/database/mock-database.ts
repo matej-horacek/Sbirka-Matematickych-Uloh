@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { seed } from './mock-seed.js';
-import { asset_status, worksheet_citation_display } from '../generated/prisma/enums.js';
+import {
+  asset_status,
+  attachment_placement,
+  attachment_size,
+  worksheet_citation_display,
+} from '../generated/prisma/enums.js';
 
 // In-memory stand-in for PrismaService (Phase B replaces it with PrismaService
 // and real migrations). Rows are shaped like Prisma models: camelCase fields,
@@ -88,6 +93,8 @@ export interface ProblemRow {
   authorId: number;
   publishStatus: PublishStatus;
   version: number;
+  /** D-15: raised instead of `version` when only tags or chapters changed (no update for copy holders). */
+  minorVersion: number;
   lockVersion: number;
   /** problem_part in the real DB; the mock keeps parent + position on the row. */
   parentId: number | null;
@@ -110,6 +117,8 @@ export interface WorksheetRow {
   authorId: number;
   publishStatus: PublishStatus;
   citationDisplay: worksheet_citation_display; // 'INLINE' | 'HIDDEN' | 'SUMMARY_AT_END'
+  /** The worksheet's own licence (D-59); null until it is published. */
+  licenseId: number | null;
   version: number;
   lockVersion: number;
   originalWorksheetId: number | null;
@@ -141,9 +150,81 @@ export interface AssetRow {
   sizeBytes: number;
   sha256: string;
   status: asset_status;
+  /** Working rows are PRIVATE; public copies PUBLISHED / WITHDRAWN / BLOCKED (D-55, D-58). */
+  publishStatus: PublishStatus;
   uploadedBy: number;
+  /** content_source of the asset (optional in the DB: asset.source_id is nullable). */
+  source: ContentSourceRow | null;
   createdAt: Date;
   deletedAt: Date | null;
+}
+
+/**
+ * problem_publication / worksheet_publication / asset_publication (D-54): links a working row to its
+ * public copy. One row per published working row, created at the first publish and never deleted.
+ */
+export interface PublicationRow {
+  privateId: number;
+  publicId: number;
+  /** First publish. */
+  publishedAt: Date;
+  /** Last re-publish. */
+  updatedAt: Date;
+}
+
+/** attachment: an asset shown with a problem. (problemId, assetId) is the key; `position` orders them. */
+export interface AttachmentRow {
+  problemId: number;
+  assetId: number;
+  position: string;
+  placement: attachment_placement; // 'BELOW' | 'RIGHT'
+  size: attachment_size; // 'S' | 'M' | 'L'
+}
+
+/**
+ * problem_revision: the history of a problem's public copy. While publishing is immediate (D-60) every publish
+ * that changes the public copy writes one APPROVED, auto-approved revision with a snapshot of the content (D-37).
+ */
+export interface ProblemRevisionRow {
+  id: number;
+  problemId: number;
+  content: unknown;
+  contentSchemaVersion: number;
+  status: 'REVIEWING' | 'APPROVED' | 'REJECTED';
+  autoApproved: boolean;
+  minor: boolean;
+  createdAt: Date;
+}
+
+/** share_link: an anonymous student link to one worksheet. */
+export interface ShareLinkRow {
+  id: number;
+  code: string;
+  worksheetId: number;
+  createdBy: number;
+  /** Always false for now (results are hidden from students); not in the API yet. */
+  showResults: boolean;
+  label: string | null;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+/** teacher_share: one item shared with named teachers (exactly one target id is set). */
+export interface TeacherShareRow {
+  id: number;
+  ownerId: number;
+  worksheetId: number | null;
+  problemId: number | null;
+  assetId: number | null;
+  createdAt: Date;
+}
+
+/** share_recipient: a teacher who can view (and copy) a teacher_share's item. */
+export interface ShareRecipientRow {
+  shareId: number;
+  userId: number;
+  createdAt: Date;
 }
 
 @Injectable()
@@ -157,11 +238,22 @@ export class MockDatabase {
   assets: AssetRow[] = [];
   refreshTokens: RefreshTokenRow[] = [];
   worksheetProblems: WorksheetProblemRow[] = [];
+  attachments: AttachmentRow[] = [];
+  problemPublications: PublicationRow[] = [];
+  worksheetPublications: PublicationRow[] = [];
+  assetPublications: PublicationRow[] = [];
+  shareLinks: ShareLinkRow[] = [];
+  teacherShares: TeacherShareRow[] = [];
+  shareRecipients: ShareRecipientRow[] = [];
+  problemRevisions: ProblemRevisionRow[] = [];
   private nextProblemId = 1;
   private nextWorksheetId = 1;
   private nextUserId = 1;
   private nextRefreshTokenId = 1;
   private nextAssetId = 1;
+  private nextShareLinkId = 1;
+  private nextTeacherShareId = 1;
+  private nextProblemRevisionId = 1;
 
   constructor() {
     const data = seed();
@@ -172,6 +264,7 @@ export class MockDatabase {
     this.problems = data.problems;
     this.worksheets = data.worksheets;
     this.worksheetProblems = data.worksheetProblems;
+    this.problemPublications = data.problemPublications;
     this.nextProblemId = Math.max(0, ...this.problems.map((p) => p.id)) + 1;
     this.nextWorksheetId = Math.max(0, ...this.worksheets.map((w) => w.id)) + 1;
     this.nextUserId = Math.max(0, ...this.users.map((u) => u.id)) + 1;
@@ -209,5 +302,17 @@ export class MockDatabase {
 
   newAssetId(): number {
     return this.nextAssetId++;
+  }
+
+  newShareLinkId(): number {
+    return this.nextShareLinkId++;
+  }
+
+  newTeacherShareId(): number {
+    return this.nextTeacherShareId++;
+  }
+
+  newProblemRevisionId(): number {
+    return this.nextProblemRevisionId++;
   }
 }

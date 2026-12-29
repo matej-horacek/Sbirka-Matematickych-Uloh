@@ -37,6 +37,7 @@ export class ProblemCopiesService {
       authorId: callerId,
       publishStatus: 'PRIVATE',
       version: 1,
+      minorVersion: 0,
       lockVersion: 1,
       parentId: target.parentId ?? null,
       position: target.position ?? null,

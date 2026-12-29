@@ -14,6 +14,8 @@ import { TagsModule } from './modules/tags/tags.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { WorksheetsModule } from './modules/worksheets/worksheets.module.js';
 import {AssetsModule} from "./modules/assets/assets.module.js";
+import { StudentLinksModule } from './modules/sharing/student-links/student-links.module.js';
+import { TeacherSharesModule } from './modules/sharing/teacher-shares/teacher-shares.module.js';
 
 @Module({
   imports: [
@@ -28,7 +30,9 @@ import {AssetsModule} from "./modules/assets/assets.module.js";
     ProblemsModule,
     PublicationModule,
     WorksheetsModule,
-    AssetsModule
+    AssetsModule,
+    StudentLinksModule,
+    TeacherSharesModule,
   ],
   // Guards run in this order: CSRF header first (also for login/register), then the access-cookie login.
   // Every route needs a login except those marked @Public() (the spec's global cookieAuth).

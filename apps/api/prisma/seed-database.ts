@@ -7,6 +7,7 @@
  * Login in prisma mode: <username>@example.test + SEED_PASSWORD (jan, eva, petr; `blocked` is blocked).
  */
 import * as argon2 from 'argon2';
+import { positionAt } from '../src/common/utils/position.js';
 import { SEED_PASSWORD } from '../src/database/mock-seed.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 
@@ -123,7 +124,7 @@ export async function seedDatabase(prisma: PrismaClient): Promise<void> {
     data: { name: 'Rovnice – opakování 2.A', is_global: false, author_id: jan.id, parent_id: equations.id },
   });
 
-  // The 7 problems of the mock seed (same ids 1..7 on an empty database).
+  // The 9 problems of the mock seed (same ids 1..9 on an empty database).
   // Ids of tags, chapters and licences below are the autoincrement ids created above.
   const problemIds: number[] = [];
   async function createProblem(p: SeedProblem): Promise<void> {
@@ -191,7 +192,7 @@ export async function seedDatabase(prisma: PrismaClient): Promise<void> {
     tagIds: [2],
     chapterIds: [1],
   });
-  // Published problems that others can see and copy (4, 5).
+  // Public copies (4, 5) that others can see and copy; their working rows are 8 and 9 (D-25).
   await createProblem({
     name: 'Obsah kruhu',
     assignment: 'Vypočítejte obsah kruhu o poloměru \\( r = 5\\,\\text{cm} \\).',
@@ -234,5 +235,57 @@ export async function seedDatabase(prisma: PrismaClient): Promise<void> {
     source: { originType: 'LICENSED_USE', citationText: 'Učebnice Matematika 1, s. 42', licenseId: 4 },
     tagIds: [1],
     chapterIds: [2],
+  });
+  // The working rows (8, 9) of the public copies 4 and 5: PRIVATE, same content, already published (D-25).
+  await createProblem({
+    name: 'Obsah kruhu',
+    assignment: 'Vypočítejte obsah kruhu o poloměru \\( r = 5\\,\\text{cm} \\).',
+    result: '\\( S = 25\\pi\\,\\text{cm}^2 \\)',
+    difficulty: 2,
+    authorId: 1,
+    source: { licenseId: 2 },
+    tagIds: [3],
+    chapterIds: [3],
+  });
+  await createProblem({
+    name: 'Pythagorova věta',
+    assignment: 'Odvěsny pravoúhlého trojúhelníku mají délky \\( 3 \\) a \\( 4 \\). Určete přeponu.',
+    result: '\\( c = 5 \\)',
+    difficulty: 1,
+    authorId: 2,
+    source: { licenseId: 1 },
+    tagIds: [3],
+    chapterIds: [3],
+  });
+  // D-54: working row → public copy (created after the problems, so they count as up to date).
+  await prisma.problem_publication.createMany({
+    data: [
+      { private_problem_id: problemIds[7], public_problem_id: problemIds[3] },
+      { private_problem_id: problemIds[8], public_problem_id: problemIds[4] },
+    ],
+  });
+
+  // The 3 worksheets of the mock seed (same ids 1..3). Jan's first one holds his set (1) and "Obsah kruhu" (8).
+  const worksheets = [
+    { name: 'Lineární rovnice – opakování', difficulty: 3, author_id: jan.id, tagIds: [1], chapterIds: [1] },
+    { name: 'Planimetrie – test', difficulty: null, author_id: jan.id, tagIds: [], chapterIds: [] },
+    { name: 'Kvadratické rovnice', difficulty: 5, author_id: 2, tagIds: [2], chapterIds: [1] },
+  ];
+  const worksheetIds: number[] = [];
+  for (const w of worksheets) {
+    const created = await prisma.worksheet.create({
+      data: { name: w.name, difficulty: w.difficulty, author_id: w.author_id, language_id: cs.id },
+    });
+    await prisma.worksheet_tag.createMany({ data: w.tagIds.map((tag_id) => ({ worksheet_id: created.id, tag_id })) });
+    await prisma.worksheet_chapter.createMany({
+      data: w.chapterIds.map((chapter_id) => ({ worksheet_id: created.id, chapter_id })),
+    });
+    worksheetIds.push(created.id);
+  }
+  await prisma.worksheet_problem.createMany({
+    data: [
+      { worksheet_id: worksheetIds[0], problem_id: problemIds[0], position: positionAt(0) },
+      { worksheet_id: worksheetIds[0], problem_id: problemIds[7], position: positionAt(1) },
+    ],
   });
 }

@@ -1,3 +1,4 @@
+import { encodeId } from '../../src/common/utils/ids.js';
 import { useTestApp } from '../support/app.js';
 import { expectError, ids } from '../support/expect.js';
 import { buildSet, createProblem } from '../support/factory.js';
@@ -196,18 +197,19 @@ describe('reorderSetChild PATCH /problems/{id}/children/{childId}', () => {
       expect((await store.children(seed.problems.set)).map((c) => c.id)).toEqual([2, 3]);
     });
 
-    it('403 on another teacher’s PUBLISHED set; order unchanged', async () => {
+    it('403 on a published set’s public copy, for another teacher and its author; order unchanged', async () => {
       const { api, store } = ctx();
-      const { set, children } = await buildSet(api, 'jan', 2);
+      const { set } = await buildSet(api, 'jan', 2);
       const pub = (
         await api.as('jan').post(`/problems/${set.id}/publish`, { licenseId: seed.licenses.ccBy }).expect(200)
       ).body;
-      expectError(
-        await move('eva', set.id, children[1], { lockVersion: pub.lockVersion, afterId: null }),
-        403,
-        'FORBIDDEN',
-      );
-      expect((await store.children(set.id)).map((c) => c.id)).toEqual(children.map((id) => store.toDbId(id)));
+      const publicSet = pub.publication.publicId;
+      const order = (await store.children(publicSet)).map((c) => c.id);
+      const second = encodeId(order[1]);
+      for (const who of ['eva', 'jan'] as const) {
+        expectError(await move(who, publicSet, second, { lockVersion: 1, afterId: null }), 403, 'FORBIDDEN');
+      }
+      expect((await store.children(publicSet)).map((c) => c.id)).toEqual(order);
     });
   });
 });

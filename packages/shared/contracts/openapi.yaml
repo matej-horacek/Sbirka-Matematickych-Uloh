@@ -16,12 +16,42 @@ info:
     CSRF: every POST, PATCH and DELETE must send the header `X-Requested-With: XMLHttpRequest`.
     Without it → 403 CSRF_CHECK_FAILED.
 
+    ## Working rows and public copies
+    What you create and edit is your **working row** (problem, worksheet, image): always PRIVATE and
+    only yours. Publishing makes a separate **public copy** that everyone else sees (status PUBLISHED,
+    WITHDRAWN or BLOCKED). A public copy changes only by publishing again: PATCH, DELETE and the
+    set, item and attachment endpoints on it answer 403 FORBIDDEN, also for its author. Because a working
+    row is never published, the 202 (review) answers below are not returned while there is no review.
 
     ## Planned endpoints
     Operations marked `x-status: planned` (and "Planned, not implemented yet" in their description)
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 4.2.0 (2026-12-20): teacher shares. Share a problem, worksheet or image with another teacher
+      by email (POST /teacher-shares), list your shares and what was shared with you (GET /teacher-shares,
+      GET /teacher-shares/received; filter by item type, teacher and share date), and stop sharing
+      (DELETE /teacher-shares/{id}/recipients/{userId}). New code RECIPIENT_NOT_FOUND (404).
+      Public library of images: GET /assets?scope=public lists the published images of everyone
+      (scope=mine, the default, is your own library as before); POST /assets/{id}/copy copies an image
+      you can see into your library. POST /worksheets/{id}/copy copies a worksheet: its problems go into
+      your library as copies, and a new worksheet is built from them.
+
+    - 4.1.0 (2026-12-19): student links. A teacher makes an anonymous link to one of their worksheets
+      (POST/GET /student-links, DELETE /student-links/{id}), with an optional expiry and a label.
+      Students open it without an account through GET /shared/{code}, which returns the worksheet
+      without results (new schemas StudentLink, SharedLink, SharedWorksheet). New codes SHARE_EXPIRED (410)
+      and TOO_MANY_ATTEMPTS (429).
+
+    - 4.0.0 (2026-12-05): publication with public copies (D-54..D-63). Publishing no longer changes
+      your problem: it makes or updates a separate public copy, applied at once (no REVIEWING path,
+      no review yet). Your problem stays PRIVATE and gets `publication` (new `Publication` schema) on
+      ProblemDetail, WorksheetDetail and Asset. New POST /worksheets/{id}/publish and
+      /assets/{id}/publish (cascade: a worksheet publishes its problems, a problem its images), and
+      POST /problems|worksheets|assets/{id}/withdraw. scope=mine lists only working rows, scope=public
+      only public copies; listWorksheets gets an optional `scope`. A PUBLISHED image is readable by any
+      logged-in teacher. New code NOT_PUBLISHED.
+
     - 3.4.0 (2026-12-04): image names. `Asset.name` (required); optional multipart field `name` on
       POST /assets (default: the uploaded file's name without its extension); new PATCH /assets/{id}
       to rename. GET /assets is implemented (no longer planned).
@@ -58,7 +88,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 3.4.0
+  version: 4.2.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -84,7 +114,10 @@ tags:
     description: Upload images and read them back (details and the file itself).
   - name: Attachments
     description: 'Planned: put images from your library into problems and worksheets.'
-
+  - name: Student links
+    description: 'Links created by a teacher to share his work to his students'
+  - name: Teacher shares
+    description: Share problems, worksheets and images with named teachers, who can view and copy them.
 paths:
   /problems:
     get:
@@ -94,8 +127,8 @@ paths:
         - Problems
       description: |
         Who: any logged-in teacher.
-        scope=mine returns the caller's own problems (dashboard),
-        scope=public returns published problems (public browser).
+        scope=mine returns the caller's own working problems (dashboard; PRIVATE, never public copies),
+        scope=public returns the public copies that are PUBLISHED (public browser), yours included.
         Set children are not listed on their own; only standalone problems
         and set parents appear (see childCount).
         Several tagId / chapterId values match problems having any of them.
@@ -735,18 +768,24 @@ paths:
       tags:
         - Problem actions
       description: |
-        Who: the author, if verified or trusted. Not allowed on a set child;
-        publishing a set publishes the parent with all its children as one unit.
-        - trusted teacher / admin → PUBLISHED
-        - verified teacher → REVIEWING (waits for review)
-        - registered (unverified) teacher → 403 TRUST_TOO_LOW
-        The problem needs a licence that allows publication. If it has none yet,
-        send `licenseId` in the body; if it already has one, `licenseId` is ignored
-        (a licence cannot be changed once set).
-        On a set, `licenseId` is applied to the parent and to every child without a licence;
-        a child whose licence does not allow publication → 409 LICENSE_REQUIRED
-        (the `detail` names the child).
-        Already PUBLISHED or REVIEWING → 200 with no change. BLOCKED → 403 FORBIDDEN.
+        Who: the author, if verified or trusted (registered → 403 TRUST_TOO_LOW). Only on a working row
+        (your own private problem); not on a set child, and not on a public copy (403 FORBIDDEN).
+
+        Publishing makes or updates the **public copy** (D-25, D-54): a separate problem that other
+        teachers see, copy and put into worksheets. Your problem stays private and editable; it is
+        returned with `publication` filled in. Applied at once, there is no review yet (D-60).
+        - First publish: a new public copy with its own source (D-31).
+        - Again: the **same** public copy is updated. Content changed → its `version` + 1 (copy holders
+          see `updateAvailable`); only tags or chapters changed → no new version; nothing changed → no-op.
+          A WITHDRAWN copy is PUBLISHED again.
+        - A set publishes its children (each gets its own public copy), and the problem's images are
+          published with it (D-56).
+        - The public copy is BLOCKED by moderation → 403 FORBIDDEN, nothing changes.
+
+        Licence: every problem in the set needs one that allows publication. If one has none yet,
+        send `licenseId`: it is applied to every problem without a licence (and to images without
+        one). A licence that is set is never changed, so `licenseId` is ignored for those.
+        A licence that does not allow publication → 409 LICENSE_REQUIRED (`detail` names the problem).
         Codes: 403 FORBIDDEN, TRUST_TOO_LOW; 404 NOT_FOUND;
         409 LICENSE_REQUIRED, SET_CHILD_NOT_PUBLISHABLE.
       parameters:
@@ -764,7 +803,7 @@ paths:
                   licenseId: L2bY4
       responses:
         '200':
-          description: Published, or sent to review (see `status`).
+          description: Published. Your working problem, with `publication` pointing at its public copy.
           content:
             application/json:
               schema:
@@ -803,9 +842,16 @@ paths:
                   licenseNote:
                   showInWeb: true
                   showInPdf: true
-                status: PUBLISHED
+                status: PRIVATE
                 version: 1
                 lockVersion: 3
+                publication:
+                  publicId: Rz8Lm
+                  status: PUBLISHED
+                  version: 1
+                  publishedAt: '2026-10-25T14:05:00Z'
+                  updatedAt: '2026-10-25T14:05:00Z'
+                  upToDate: true
                 parentId:
                 children:
                   - id: a1B2c
@@ -850,6 +896,38 @@ paths:
                       licenseNote:
                       showInWeb: true
                       showInPdf: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /problems/{id}/withdraw:
+    post:
+      summary: Withdraw a problem's public copy
+      operationId: withdrawProblem
+      tags:
+        - Problem actions
+      description: |
+        Who: the author, on the working row (your private problem); not on a set child.
+        The public copy becomes WITHDRAWN (D-46, D-62): it leaves the catalogue, but it is never deleted,
+        so copies other teachers made keep working. Publishing again brings back the **same** public copy.
+        A set's children are withdrawn with it. Worksheets that contain the public copy keep it.
+        Already WITHDRAWN → 200 with no change. Never published → 409 NOT_PUBLISHED.
+        BLOCKED by moderation → 403 FORBIDDEN.
+        No request body. Codes: 403 FORBIDDEN; 404 NOT_FOUND; 409 NOT_PUBLISHED, IS_SET_CHILD.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Withdrawn. Your working problem, with `publication.status` WITHDRAWN.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1120,15 +1198,22 @@ paths:
           $ref: '#/components/responses/PreconditionFailed'
   /worksheets:
     get:
-      summary: List your own worksheets
+      summary: List worksheets
       operationId: listWorksheets
       tags:
         - Worksheets
       description: |
-        Who: any logged-in teacher. Returns only the caller's own worksheets, which are private
-        until publishing is built (D-40). Deleted worksheets are left out.
+        Who: any logged-in teacher.
+        scope=mine (default) returns the caller's own working worksheets (private, never public copies),
+        scope=public returns the public copies that are PUBLISHED, yours included.
+        Deleted worksheets are left out.
         Codes: 400 VALIDATION_FAILED; 401 UNAUTHORIZED.
       parameters:
+        - name: scope
+          in: query
+          required: false
+          description: mine = your worksheets (default), public = published worksheets.
+          schema: {type: string, enum: [mine, public], default: mine}
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/TagIdFilter'
@@ -1325,6 +1410,35 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /worksheets/{id}/copy:
+    post:
+      summary: Copy a worksheet into your library
+      operationId: copyWorksheet
+      tags:
+        - Worksheets
+      description: |
+        Who: any logged-in teacher who can see the worksheet (your own, or a published one). Otherwise 404.
+        No request body. Creates a new PRIVATE worksheet owned by you, with the same name, settings and item
+        order, built from problems in your library:
+        - your own working problems are used as they are (no copy);
+        - every other problem (someone else's, or a public copy) is copied first, the same way as
+          POST /problems/{id}/copy (a set with all its parts), and the copy goes in.
+        The new worksheet has no licence until you publish it. Tags and chapters: only global ones are
+        copied, unless you own the original. Deleted problems are left out. All or nothing.
+        Codes: 404 NOT_FOUND.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Copy created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorksheetDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /worksheets/{id}/items:
     post:
       summary: Add a problem to a worksheet
@@ -1477,6 +1591,79 @@ paths:
           $ref: '#/components/responses/NotFound'
         '412':
           $ref: '#/components/responses/PreconditionFailed'
+  /worksheets/{id}/publish:
+    post:
+      summary: Publish a worksheet
+      operationId: publishWorksheet
+      tags:
+        - Worksheets
+      description: |
+        Who: the author, if verified or trusted (registered → 403 TRUST_TOO_LOW). Only on a working
+        worksheet (your own private one); not on a public copy (403 FORBIDDEN).
+        Makes or updates the worksheet's public copy, like POST /problems/{id}/publish, and publishes
+        every problem in it first, with their set children and images (D-56). The public worksheet lists
+        the public copies of the problems, in the same order. All of it happens at once or not at all.
+        Publishing again updates the same public copies; its `version` goes up when its name, difficulty,
+        language or items changed. Other worksheets that contain the same problems are not published.
+        Licence: the worksheet and every problem in it need one that allows publication. `licenseId` is
+        applied to the worksheet and to every problem (and image) that has none yet.
+        Any public copy in the tree BLOCKED by moderation → 403 FORBIDDEN, nothing changes.
+        Codes: 403 FORBIDDEN, TRUST_TOO_LOW; 404 NOT_FOUND; 409 LICENSE_REQUIRED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishRequest'
+            example:
+              licenseId: L2bY4
+      responses:
+        '200':
+          description: Published. Your working worksheet, with `publication` pointing at its public copy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorksheetDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /worksheets/{id}/withdraw:
+    post:
+      summary: Withdraw a worksheet's public copy
+      operationId: withdrawWorksheet
+      tags:
+        - Worksheets
+      description: |
+        Who: the author, on the working worksheet. The public copy becomes WITHDRAWN (D-46, D-62):
+        it leaves the catalogue but is never deleted. The problems in it stay published (withdraw them
+        one by one if wanted). Publishing again brings back the same public copy.
+        Already WITHDRAWN → 200 with no change. Never published → 409 NOT_PUBLISHED.
+        BLOCKED by moderation → 403 FORBIDDEN.
+        No request body. Codes: 403 FORBIDDEN; 404 NOT_FOUND; 409 NOT_PUBLISHED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Withdrawn. Your working worksheet, with `publication.status` WITHDRAWN.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorksheetDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /worksheets/{id}/attachments:
     post:
       summary: Attach an image to a worksheet
@@ -1590,13 +1777,21 @@ paths:
           $ref: '#/components/responses/PreconditionFailed'
   /assets:
     get:
-      summary: List your images
+      summary: List images
       operationId: listAssets
       tags:
         - Assets
       description: |
-        Who: any logged-in teacher. Returns only your own library, newest first. Deleted images are left out.
+        Who: any logged-in teacher. Newest first; deleted images are left out.
+        scope=mine (default) returns your own library (working images, never public copies),
+        scope=public returns the public copies that are PUBLISHED (public library), yours included.
+        Codes: 400 VALIDATION_FAILED; 401 UNAUTHORIZED.
       parameters:
+        - name: scope
+          in: query
+          required: false
+          description: mine = your images (default), public = published images.
+          schema: {type: string, enum: [mine, public], default: mine}
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -1664,7 +1859,8 @@ paths:
       tags:
         - Assets
       description: |
-        Who: the uploader only. Otherwise 404 (the image's existence is not revealed).
+        Who: the uploader, or any logged-in teacher when the image is a PUBLISHED public copy.
+        Otherwise 404 (the image's existence is not revealed).
         Returns the same details as the upload; for the image itself use `contentUrl`.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -1686,9 +1882,10 @@ paths:
       tags:
         - Assets
       description: |
-        Who: the uploader only. Otherwise 404.
+        Who: the uploader only. Otherwise 404. A public copy cannot be renamed (403 FORBIDDEN): rename
+        your image and publish it again.
         Only the name can change; the file itself never does (upload a new image instead).
-        Codes: 400 VALIDATION_FAILED (empty or too long name, another field); 404 NOT_FOUND.
+        Codes: 400 VALIDATION_FAILED (empty or too long name, another field); 403 FORBIDDEN; 404 NOT_FOUND.
       parameters:
         - $ref: '#/components/parameters/Id'
       requestBody:
@@ -1710,6 +1907,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -1735,6 +1934,33 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /assets/{id}/copy:
+    post:
+      summary: Copy an image into your library
+      operationId: copyAsset
+      tags:
+        - Assets
+      description: |
+        Who: any logged-in teacher who can see the image (your own, or a published one). Otherwise 404.
+        No request body. Creates a new working image owned by you (PRIVATE, never published), with the same
+        name. The stored file is shared, not duplicated.
+        Source: same rule as copying a problem. An image without a source counts as OWN;
+        OWN → LICENSED_USE citing the uploader; LICENSED_USE and FREE_USE keep their type and citation;
+        the licence is always inherited. Copying your own image keeps your source.
+        Codes: 404 NOT_FOUND.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Copy created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /assets/{id}/content:
     get:
       summary: Get the image file
@@ -1742,7 +1968,8 @@ paths:
       tags:
         - Assets
       description: |
-        Who: the uploader only. Otherwise 404.
+        Who: the uploader, or any logged-in teacher when the image is a PUBLISHED public copy.
+        Otherwise 404.
         Planned with attachments: also anyone who can see a problem or worksheet that uses the image
         (including a copy that kept it after the uploader deleted the image).
         Returns the raw bytes, meant for `<img src>`. `download=true` only switches
@@ -1789,6 +2016,75 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /assets/{id}/publish:
+    post:
+      summary: Publish an image
+      operationId: publishAsset
+      tags:
+        - Assets
+      description: |
+        Who: the uploader, if verified or trusted (registered → 403 TRUST_TOO_LOW). Only on a working
+        image (from your library); not on a public copy (403 FORBIDDEN). Otherwise 404.
+        Makes or updates the image's public copy (D-58): a separate image that shares the stored file,
+        so the file is not uploaded again. Images are also published by the problems that use them.
+        Publishing again updates the same public copy (only the name can change). A WITHDRAWN copy is
+        PUBLISHED again; a BLOCKED one → 403 FORBIDDEN.
+        Licence: an image without a source needs `licenseId` (a licence that allows publication).
+        Codes: 403 FORBIDDEN, TRUST_TOO_LOW; 404 NOT_FOUND; 409 LICENSE_REQUIRED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishRequest'
+            example:
+              licenseId: L2bY4
+      responses:
+        '200':
+          description: Published. Your image, with `publication` pointing at its public copy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /assets/{id}/withdraw:
+    post:
+      summary: Withdraw an image's public copy
+      operationId: withdrawAsset
+      tags:
+        - Assets
+      description: |
+        Who: the uploader, on the working image. Otherwise 404. The public copy becomes WITHDRAWN:
+        it is never deleted, and published problems that show it keep showing it.
+        Already WITHDRAWN → 200 with no change. Never published → 409 NOT_PUBLISHED.
+        BLOCKED by moderation → 403 FORBIDDEN.
+        No request body. Codes: 403 FORBIDDEN; 404 NOT_FOUND; 409 NOT_PUBLISHED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Withdrawn. Your image, with `publication.status` WITHDRAWN.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tags:
     get:
       summary: List tags (for pickers and autocomplete)
@@ -2068,7 +2364,272 @@ paths:
           headers:
             Set-Cookie:
               $ref: '#/components/headers/ClearAuthCookies'
+  /student-links:
+    get:
+      summary: List your student links
+      operationId: listStudentLinks
+      tags:
+        - Student links
+      description: |
+        Who: any logged-in teacher. Returns only the links you created, newest first.
+        Links to a deleted worksheet are left out. status=ACTIVE (default) also leaves out revoked
+        and expired links; status=ALL shows them, with their `status`.
+      parameters:
+        - name: worksheetId
+          in: query
+          description: |
+            Only the links to this worksheet (its Sqid). Leave it out to list all your links.
+            An unknown id matches nothing.
+          # Plain string, not $ref Sqid: the Sqid example would be pre-filled by API clients (Scalar)
+          # and silently filter the list down to nothing.
+          schema: {type: string}
+        - name: status
+          in: query
+          schema: {type: string, enum: [ACTIVE, ALL], default: ACTIVE}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentLinkPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create a student link to a worksheet
+      operationId: createStudentLink
+      tags:
+        - Student links
+      description: |
+        Who: the author of the worksheet. Otherwise 404 (missing and foreign look the same).
+        Makes an anonymous link: students open `/s/{code}` (or scan its QR code, which the web app
+        draws from that URL) and see the worksheet read-only, without an account. Results are not
+        shown to students. The link is live: later edits to the worksheet show at once.
+        `expiresAt` is required: null = no expiry, otherwise 1 minute to 365 days ahead.
+        The code is the only key (there is no PIN): anyone who has the link can open it.
+        A worksheet can have several links (e.g. one per class).
+        Codes: 400 VALIDATION_FAILED; 404 NOT_FOUND.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStudentLinkRequest'
+            example:
+              worksheetId: UkLWZ
+              expiresAt: '2026-12-19T09:00:00Z'
+              label: 3.B Tuesday
+      responses:
+        '201':
+          description: Link created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentLink'
+              example:
+                id: gbHJd
+                code: K7QM4XPA9R
+                worksheetId: UkLWZ
+                label: 3.B Tuesday
+                expiresAt: '2026-12-19T09:00:00Z'
+                revokedAt: null
+                createdAt: '2026-12-19T08:00:00Z'
+                status: ACTIVE
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /student-links/{id}:
+    delete:
+      summary: Revoke a student link
+      operationId: revokeStudentLink
+      tags:
+        - 'Student links'
+      description: |
+        Who: the teacher who created the link. Otherwise 404.
+        Students opening the link get 410 SHARE_EXPIRED from then on. Revoking again changes nothing
+        (the first revoke time stays). A revoked link can't be turned back on: create a new one.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /shared/{code}:
+    get:
+      summary: Open a student link
+      operationId: getSharedLink
+      tags:
+        - Student links
+      description: |
+        Who: anyone, no login. What the student page `/s/{code}` loads.
+        Returns the worksheet as it is now, ready to show and print. Results are left out by the
+        server, and so is a source citation meant only for teachers.
+        `code` may be typed by hand: case, hyphens and spaces are ignored, and O, I and L are read as
+        0, 1 and 1. The response gives the stored form.
+        Too many unknown codes from one address (30 in 10 minutes) answer 429 for a while.
+        Codes: 404 NOT_FOUND (no such link); 410 SHARE_EXPIRED (revoked, expired, or the worksheet was
+        deleted); 429 TOO_MANY_ATTEMPTS.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ShareCode'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedLink'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/ShareExpired'
+        '429':
+          $ref: '#/components/responses/TooManyAttempts'
 
+  /teacher-shares:
+    get:
+      summary: List what you shared with other teachers
+      operationId: listTeacherShares
+      tags:
+        - Teacher shares
+      description: |
+        Who: any logged-in teacher. Returns only your own shares: one row per item and recipient,
+        newest first. Items that were deleted are left out.
+        Every filter is optional and they combine (AND). An unknown id matches nothing.
+        `sharedFrom` / `sharedTo` filter on when the item was shared with that recipient; both bounds
+        are inclusive, and either one can be left out.
+        Codes: 400 VALIDATION_FAILED (also targetId without targetType: ids are per type).
+      parameters:
+        - $ref: '#/components/parameters/ShareTargetTypeFilter'
+        - name: targetId
+          in: query
+          description: Only the shares of this item (its Sqid). Needs targetType.
+          # Plain string, not $ref Sqid: the Sqid example would be pre-filled by API clients (Scalar)
+          # and silently filter the list down to nothing.
+          schema: {type: string}
+        - name: recipientId
+          in: query
+          description: Only what you shared with this teacher (their user Sqid).
+          schema: {type: string}
+        - $ref: '#/components/parameters/SharedFrom'
+        - $ref: '#/components/parameters/SharedTo'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeacherSharePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Share a problem, worksheet or image with another teacher
+      operationId: createTeacherShare
+      tags:
+        - Teacher shares
+      description: |
+        Who: the author of the item (for an image: the uploader). Otherwise 404 (missing and foreign
+        look the same). A problem inside a set can be shared on its own.
+        The recipient is found by the exact email of an active account; it can't be your own.
+        The recipient can then open the item and copy it into their library. The share is live: later
+        edits show at once. Sharing the same item with the same teacher again changes nothing and
+        returns the existing row.
+        Codes: 400 VALIDATION_FAILED (also for your own email); 404 NOT_FOUND (item);
+        404 RECIPIENT_NOT_FOUND (no active account with this email).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTeacherShareRequest'
+            example:
+              targetType: WORKSHEET
+              targetId: UkLWZ
+              recipientEmail: eva.novakova@skola.cz
+      responses:
+        '201':
+          description: Shared (or already shared with this teacher).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeacherShare'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /teacher-shares/received:
+    get:
+      summary: List what other teachers shared with you
+      operationId: listReceivedTeacherShares
+      tags:
+        - Teacher shares
+      description: |
+        Who: any logged-in teacher. One row per item shared with you, newest first. Items that were
+        deleted, and shares that were taken back, are left out.
+        Every filter is optional and they combine (AND). `ownerId` = only what this teacher shared with
+        you. `sharedFrom` / `sharedTo` filter on when it was shared with you (inclusive).
+      parameters:
+        - $ref: '#/components/parameters/ShareTargetTypeFilter'
+        - name: ownerId
+          in: query
+          description: Only what this teacher shared with you (their user Sqid).
+          schema: {type: string}
+        - $ref: '#/components/parameters/SharedFrom'
+        - $ref: '#/components/parameters/SharedTo'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivedTeacherSharePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /teacher-shares/{id}/recipients/{userId}:
+    delete:
+      summary: Stop sharing an item with a teacher
+      operationId: removeTeacherShareRecipient
+      tags:
+        - Teacher shares
+      description: |
+        Who: the owner of the share. Otherwise 404.
+        The teacher loses access to the item at once. Copies they already made stay theirs.
+        A teacher who is not (or no longer) a recipient is 404.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - name: userId
+          in: path
+          required: true
+          description: The recipient to remove.
+          schema:
+            $ref: '#/components/schemas/Sqid'
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     cookieAuth:
@@ -2178,6 +2739,27 @@ components:
       description: An image attached to the problem or worksheet given by `id` (the image's own id).
       schema:
         $ref: '#/components/schemas/Sqid'
+    ShareCode:
+      name: code
+      in: path
+      required: true
+      description: The code of a student link (10 characters; a typed form like k7qm4-xpa9r works too).
+      schema: {type: string, minLength: 1, maxLength: 40}
+    ShareTargetTypeFilter:
+      name: targetType
+      in: query
+      description: Only shares of this kind of item.
+      schema: {$ref: '#/components/schemas/ShareTargetType'}
+    SharedFrom:
+      name: sharedFrom
+      in: query
+      description: Only shared at or after this time.
+      schema: {type: string, format: date-time}
+    SharedTo:
+      name: sharedTo
+      in: query
+      description: Only shared at or before this time.
+      schema: {type: string, format: date-time}
     IfMatch:
       name: If-Match
       in: header
@@ -2333,6 +2915,32 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ProblemDetail'
+    ShareExpired:
+      description: The link was revoked, has expired, or its worksheet was deleted.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ErrorDetails'}
+          example:
+            type: about:blank
+            title: Gone
+            status: 410
+            code: SHARE_EXPIRED
+            detail: This link has expired.
+    TooManyAttempts:
+      description: Too many unknown codes. Try again after Retry-After seconds.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: {type: integer, example: 420}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ErrorDetails'}
+          example:
+            type: about:blank
+            title: Too Many Requests
+            status: 429
+            code: TOO_MANY_ATTEMPTS
+            detail: Too many attempts. Try again later.
 
   schemas:
     # --- building blocks ---
@@ -2381,6 +2989,13 @@ components:
             Path of the image file from the site root, ready for `<img src>`.
             Built by the server; do not build it yourself (it will point elsewhere once files move to R2).
           example: /api/v1/assets/m4Pq7/content
+        publication:
+          description: Present only for the uploader of a working image; null = never published.
+          anyOf:
+            - $ref: '#/components/schemas/Publication'
+            - type: object
+              nullable: true
+              enum: [null]
     AssetPage:
       description: Planned (GET /assets).
       type: object
@@ -2718,6 +3333,13 @@ components:
               nullable: true
               example: VqXmZ
               description: Present only for the author. The problem this one was copied from (to look at a newer version before taking it over), or null.
+            publication:
+              description: Present only for the author of a working problem; null = never published.
+              anyOf:
+                - $ref: '#/components/schemas/Publication'
+                - type: object
+                  nullable: true
+                  enum: [null]
 
     WorksheetListItem:
       allOf:
@@ -2764,6 +3386,13 @@ components:
               type: array
               items: { $ref: '#/components/schemas/WorksheetItem'}
               description: In worksheet order, deleted problems are left out.
+            publication:
+              description: Present only for the author of a working worksheet; null = never published.
+              anyOf:
+                - $ref: '#/components/schemas/Publication'
+                - type: object
+                  nullable: true
+                  enum: [null]
             attachments:
               type: array
               description: Planned, not returned yet. The worksheet's own images in display order.
@@ -2831,13 +3460,45 @@ components:
           items: {$ref: '#/components/schemas/License'}
 
     # --- actions ---
+    Publication:
+      description: |
+        The public copy of one of your working rows (D-54). Present only for the author, on the working
+        row; null = never published.
+      type: object
+      required: [publicId, status, version, publishedAt, updatedAt, upToDate]
+      properties:
+        publicId:
+          allOf:
+            - $ref: '#/components/schemas/Sqid'
+          description: Id of the public copy (what other teachers open, copy and put into worksheets).
+        status:
+          type: string
+          enum: [PUBLISHED, WITHDRAWN, BLOCKED]
+        version:
+          type: integer
+          description: The public copy's version (raised when a re-publish changed its content).
+        publishedAt:
+          type: string
+          format: date-time
+          description: First publish.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last publish (also one that changed nothing).
+        upToDate:
+          type: boolean
+          description: |
+            false = the working row has changes that are not published yet (publish again to apply them).
+            For a worksheet this covers its own fields and items, not edits inside its problems.
     PublishRequest:
       type: object
       properties:
         licenseId:
           allOf:
             - $ref: '#/components/schemas/Sqid'
-          description: Required only when the problem has no licence yet. Must allow publication.
+          description: |
+            Required only when something being published has no licence yet (the problem, a set child,
+            the worksheet, an image). Must allow publication. Applied only where no licence is set.
     AddChildRequest:
       type: object
       required:
@@ -2955,6 +3616,184 @@ components:
 
 
 
+    # --- student links ---
+    StudentLinkStatus:
+      type: string
+      enum: [ACTIVE, EXPIRED, REVOKED]
+      description: Computed on read. REVOKED wins over EXPIRED.
+    StudentLink:
+      type: object
+      required: [id, code, worksheetId, label, expiresAt, revokedAt, createdAt, status]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        code:
+          type: string
+          pattern: '^[0-9A-HJKMNP-TV-Z]{10}$'
+          example: K7QM4XPA9R
+          description: |
+            The secret part of the link `/s/{code}`: 10 Crockford base32 characters (no I, L, O, U).
+            Show it to students as two groups of five (K7QM4-XPA9R).
+        worksheetId: {$ref: '#/components/schemas/Sqid'}
+        label: {type: string, nullable: true, maxLength: 60, example: 3.B Tuesday}
+        expiresAt: {type: string, format: date-time, nullable: true, description: null = no expiry.}
+        revokedAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
+        status: {$ref: '#/components/schemas/StudentLinkStatus'}
+    StudentLinkPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/StudentLink'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    CreateStudentLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [worksheetId, expiresAt]
+      properties:
+        worksheetId: {$ref: '#/components/schemas/Sqid'}
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: null = no expiry; otherwise 1 minute to 365 days ahead. The web app offers presets.
+        label:
+          type: string
+          nullable: true
+          maxLength: 60
+          description: Your own note, e.g. the class. Empty = none.
+    SharedSource:
+      type: object
+      required: [type, license]
+      description: What students need to credit the content correctly.
+      properties:
+        type:
+          type: string
+          enum: [OWN, LICENSED_USE, FREE_USE]
+        license:
+          anyOf:
+            - $ref: '#/components/schemas/LicenseRef'
+            - type: object
+              nullable: true
+              enum: [null]
+        citation:
+          type: string
+          nullable: true
+          description: Null for OWN (credit the author). Left out when the citation is for teachers only.
+    SharedProblemPart:
+      type: object
+      required: [id, name, assignment]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        name: {$ref: '#/components/schemas/ProblemName'}
+        assignment: {$ref: '#/components/schemas/ProblemAssignment'}
+    SharedProblem:
+      type: object
+      required: [id, name, assignment, difficulty, author, source, children]
+      description: A problem as students see it. There is no result field.
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        name: {$ref: '#/components/schemas/ProblemName'}
+        assignment: {$ref: '#/components/schemas/ProblemAssignment'}
+        difficulty: {type: integer, nullable: true, minimum: 1, maximum: 10}
+        author: {$ref: '#/components/schemas/UserRef'}
+        source: {$ref: '#/components/schemas/SharedSource'}
+        children:
+          type: array
+          description: The parts of a set, in order. Empty for a standalone problem.
+          items: {$ref: '#/components/schemas/SharedProblemPart'}
+    SharedWorksheet:
+      type: object
+      required: [name, language, difficulty, author, items]
+      properties:
+        name: {$ref: '#/components/schemas/WorksheetName'}
+        language: {type: string, nullable: true, example: cs}
+        difficulty: {type: integer, nullable: true, minimum: 1, maximum: 10}
+        author: {$ref: '#/components/schemas/UserRef'}
+        items:
+          type: array
+          description: In worksheet order; deleted problems are left out.
+          items: {$ref: '#/components/schemas/SharedProblem'}
+    SharedLink:
+      type: object
+      required: [code, expiresAt, worksheet]
+      properties:
+        code:
+          type: string
+          example: K7QM4XPA9R
+          description: The stored form of the code (what the page URL should use).
+        expiresAt: {type: string, format: date-time, nullable: true}
+        worksheet: {$ref: '#/components/schemas/SharedWorksheet'}
+
+    # --- teacher shares ---
+    ShareTargetType:
+      type: string
+      enum: [WORKSHEET, PROBLEM, ASSET]
+    ShareTarget:
+      type: object
+      required: [type, id, name]
+      properties:
+        type: {$ref: '#/components/schemas/ShareTargetType'}
+        id: {$ref: '#/components/schemas/Sqid'}
+        name: {type: string, description: The item's current name.}
+    TeacherShareRecipient:
+      type: object
+      required: [id, displayName, email]
+      description: The owner sees the email they shared with.
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        displayName: {type: string}
+        email: {type: string, format: email}
+    TeacherShare:
+      type: object
+      required: [id, target, recipient, sharedAt]
+      description: |
+        One item shared with one teacher. `id` is the share of the item: every recipient of the same
+        item has the same `id`.
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        target: {$ref: '#/components/schemas/ShareTarget'}
+        recipient: {$ref: '#/components/schemas/TeacherShareRecipient'}
+        sharedAt: {type: string, format: date-time, description: When it was shared with this recipient.}
+    TeacherSharePage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/TeacherShare'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    ReceivedTeacherShare:
+      type: object
+      required: [id, target, owner, sharedAt]
+      description: An item another teacher shared with you. Open it through its own endpoint (by target.id).
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        target: {$ref: '#/components/schemas/ShareTarget'}
+        owner: {$ref: '#/components/schemas/UserRef'}
+        sharedAt: {type: string, format: date-time, description: When it was shared with you.}
+    ReceivedTeacherSharePage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ReceivedTeacherShare'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    CreateTeacherShareRequest:
+      type: object
+      additionalProperties: false
+      required: [targetType, targetId, recipientEmail]
+      properties:
+        targetType: {$ref: '#/components/schemas/ShareTargetType'}
+        targetId: {$ref: '#/components/schemas/Sqid'}
+        recipientEmail:
+          type: string
+          format: email
+          maxLength: 254
+          description: The exact email of the teacher's account (case is ignored).
+
     # --- errors (RFC 9457) ---
     ErrorDetails:
       type: object
@@ -2977,6 +3816,7 @@ components:
             403 TRUST_TOO_LOW - registered user trying to publish
             403 CSRF_CHECK_FAILED - POST/PATCH/DELETE without the X-Requested-With header
             404 NOT_FOUND - problem, worksheet or image does not exist or is hidden
+            404 RECIPIENT_NOT_FOUND - no active account has the email a share was sent to
             409 LOCK_MISMATCH - lockVersion does not match
             412 LOCK_MISMATCH - If-Match version does not match (DELETE …/children/{childId})
             409 SET_PARENT_HAS_RESULT - a set (or a problem getting its first child) still has a result
@@ -2989,10 +3829,13 @@ components:
             409 CANNOT_ADD_TO_SET - the problem cannot go into this set (already in a set, is a set, is the set itself,
                 or for a move: not yours or not private); `detail` says which
             409 NO_UPDATE_AVAILABLE - take-over or dismiss when the copy has no update (or is not a copy)
+            409 NOT_PUBLISHED - withdraw on a problem, worksheet or image that was never published
             409 EMAIL_TAKEN - register with an email that already has an account
             409 USERNAME_TAKEN - register with a username that is already used
             409 ALREADY_ATTACHED - the image is already on this problem or worksheet (planned)
             413 FILE_TOO_LARGE - the uploaded file is bigger than the server allows
             415 UNSUPPORTED_MEDIA_TYPE - the uploaded file is not PNG, JPEG or WebP
+            410 SHARE_EXPIRED - the student link was revoked or has expired, or its worksheet was deleted
+            429 TOO_MANY_ATTEMPTS - too many unknown student link codes; wait Retry-After seconds
 
         requestId: {type: string}

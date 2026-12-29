@@ -1,9 +1,24 @@
 import type { Prisma } from '../../src/generated/prisma/client.js';
 import type { PrismaService } from '../../src/database/prisma.service.js';
-import type { ChapterRow, LicenseRow, ProblemRow, TagRow, UserRow } from '../../src/database/mock-database.js';
+import type {
+  AttachmentRow,
+  ChapterRow,
+  LicenseRow,
+  ProblemRevisionRow,
+  ProblemRow,
+  PublishStatus,
+  TagRow,
+  UserRow,
+} from '../../src/database/mock-database.js';
+import { comparePositions } from '../../src/common/utils/position.js';
+import { ASSET_INCLUDE, toAssetRow } from '../../src/modules/assets/repositories/prisma-assets.repository.js';
+import {
+  toWorksheetRow,
+  WORKSHEET_INCLUDE,
+} from '../../src/modules/worksheets/repositories/prisma-worksheets.repository.js';
 import { toUserRow } from '../../src/modules/users/repositories/prisma-users.repository.js';
 import { decodeId } from '../../src/common/utils/ids.js';
-import type { Collection, CountOptions, Id, Rows, StoreProbe, Where } from './store.js';
+import type { Collection, CountOptions, Id, Publishable, Rows, StoreProbe, Where } from './store.js';
 
 /**
  * StoreProbe for DATA_SOURCE=prisma: reads the test database directly through PrismaService
@@ -37,6 +52,7 @@ function toProblemRow(p: DbProblem): ProblemRow {
     authorId: p.author_id,
     publishStatus: p.publish_status,
     version: p.version,
+    minorVersion: p.minor_version,
     lockVersion: p.lock_version,
     parentId: part?.parent_id ?? null,
     position: part?.position ?? null,
@@ -106,6 +122,12 @@ export class PrismaStoreProbe implements StoreProbe {
             parentId: c.parent_id,
           }),
         );
+      case 'worksheets':
+        return (await this.prisma.worksheet.findMany({ include: WORKSHEET_INCLUDE, orderBy: { id: 'asc' } })).map(
+          toWorksheetRow,
+        );
+      case 'assets':
+        return (await this.prisma.asset.findMany({ include: ASSET_INCLUDE, orderBy: { id: 'asc' } })).map(toAssetRow);
       case 'licenses':
         return (await this.prisma.license.findMany({ orderBy: { id: 'asc' } })).map((l): LicenseRow => ({
           id: l.id,
@@ -189,5 +211,54 @@ export class PrismaStoreProbe implements StoreProbe {
           (a.position ?? '') < (b.position ?? '') ? -1 : (a.position ?? '') > (b.position ?? '') ? 1 : 0,
         )
     );
+  }
+
+  async worksheetItems(worksheetId: Id) {
+    const rows = await this.prisma.worksheet_problem.findMany({ where: { worksheet_id: this.toDbId(worksheetId) } });
+    return rows.sort((a, b) => comparePositions(a.position, b.position)).map((r) => r.problem_id);
+  }
+
+  async attachments(problemId: Id): Promise<AttachmentRow[]> {
+    const rows = await this.prisma.attachment.findMany({ where: { problem_id: this.toDbId(problemId) } });
+    return rows
+      .sort((a, b) => comparePositions(a.position, b.position))
+      .map((a) => ({
+        problemId: a.problem_id,
+        assetId: a.asset_id,
+        position: a.position,
+        placement: a.placement,
+        size: a.size,
+      }));
+  }
+
+  async revisions(problemId: Id): Promise<ProblemRevisionRow[]> {
+    const rows = await this.prisma.problem_revision.findMany({
+      where: { problem_id: this.toDbId(problemId) },
+      orderBy: { id: 'asc' },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      problemId: r.problem_id,
+      content: r.content,
+      contentSchemaVersion: r.content_schema_version,
+      status: r.status,
+      autoApproved: r.auto_approved,
+      minor: r.minor,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async setPublishStatus(collection: Publishable, id: Id, status: PublishStatus) {
+    const where = { id: this.toDbId(id) };
+    const data = { publish_status: status };
+    if (collection === 'problems') await this.prisma.problem.update({ where, data });
+    else if (collection === 'worksheets') await this.prisma.worksheet.update({ where, data });
+    else await this.prisma.asset.update({ where, data });
+  }
+
+  async attach(problemId: Id, assetId: Id, position = 'a0') {
+    await this.prisma.attachment.create({
+      data: { problem_id: this.toDbId(problemId), asset_id: this.toDbId(assetId), position },
+    });
   }
 }

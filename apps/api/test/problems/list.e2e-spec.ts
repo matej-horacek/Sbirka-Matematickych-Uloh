@@ -16,17 +16,20 @@ describe('listProblems GET /problems', () => {
     it('returns exactly the caller’s own top-level problems (jan)', async () => {
       const { api, store } = ctx();
       const res = await api.as('jan').get('/problems?scope=mine').expect(200);
-      expect(ids(res.body.items).sort()).toEqual([P.set, P.circle, P.textbook].sort());
+      expect(ids(res.body.items).sort()).toEqual([P.set, P.circleWorking, P.textbook].sort());
       expect(res.body.meta).toEqual({ page: 1, limit: 20, total: 3 });
       // Store agrees: every listed row is Jan's and top-level.
       for (const item of res.body.items)
         await store.expectRecord('problems', item.id, { authorId: users.jan.id, parentId: null });
-      expect(await store.countRecords('problems', { authorId: users.jan.id, parentId: null })).toBe(3);
+      expect(
+        await store.countRecords('problems', { authorId: users.jan.id, parentId: null, publishStatus: 'PRIVATE' }),
+      ).toBe(3);
     });
 
-    it('includes private and published problems of the caller (eva)', async () => {
+    it('lists the caller’s working rows, never their public copies (D-55, eva)', async () => {
       const res = await ctx().api.as('eva').get('/problems?scope=mine').expect(200);
-      expect(ids(res.body.items).sort()).toEqual([P.pythagoras, P.evaPrivate].sort());
+      expect(ids(res.body.items).sort()).toEqual([P.pythagorasWorking, P.evaPrivate].sort());
+      expect(ids(res.body.items)).not.toContain(P.pythagoras);
     });
 
     it('is empty for a user with no problems (petr)', async () => {
@@ -44,7 +47,7 @@ describe('listProblems GET /problems', () => {
   });
 
   describe('scope=public', () => {
-    it.each(['jan', 'eva', 'petr'] as const)('returns only published problems, for %s too', async (who) => {
+    it.each(['jan', 'eva', 'petr'] as const)('returns only published public copies, for %s too', async (who) => {
       const { api, store } = ctx();
       const res = await api.as(who).get('/problems?scope=public').expect(200);
       expect(ids(res.body.items).sort()).toEqual([P.circle, P.pythagoras].sort());
@@ -60,7 +63,7 @@ describe('listProblems GET /problems', () => {
   describe('filters', () => {
     it('tagId: one value', async () => {
       const res = await ctx().api.as('jan').get(`/problems?scope=mine&tagId=${seed.tags.geometry}`).expect(200);
-      expect(ids(res.body.items)).toEqual([P.circle]);
+      expect(ids(res.body.items)).toEqual([P.circleWorking]);
     });
 
     it('tagId: several values match problems having ANY of them', async () => {
@@ -68,7 +71,7 @@ describe('listProblems GET /problems', () => {
         .api.as('jan')
         .get(`/problems?scope=mine&tagId=${seed.tags.quadratic}&tagId=${seed.tags.geometry}`)
         .expect(200);
-      expect(ids(res.body.items).sort()).toEqual([P.set, P.circle].sort());
+      expect(ids(res.body.items).sort()).toEqual([P.set, P.circleWorking].sort());
     });
 
     it('chapterId: a parent chapter includes problems in its child chapters', async () => {
@@ -94,7 +97,7 @@ describe('listProblems GET /problems', () => {
         .api.as('jan')
         .get(`/problems?scope=mine&chapterId=${seed.chapters.linearEquations}&chapterId=${seed.chapters.planimetry}`)
         .expect(200);
-      expect(ids(res.body.items).sort()).toEqual([P.circle, P.textbook].sort());
+      expect(ids(res.body.items).sort()).toEqual([P.circleWorking, P.textbook].sort());
     });
 
     it('combines tag, chapter and scope filters (AND between different filters)', async () => {
@@ -198,21 +201,21 @@ describe('listProblems GET /problems', () => {
   describe('ids filter (batch read) [R-007 not in mock]', () => {
     it.skip('returns only the requested problems [R-007 not in mock]', async () => {
       // One of the two public problems, so an ignored filter cannot pass by accident.
-      const res = await ctx().api.as('jan').get(`/problems?scope=public&ids=${P.pythagoras}`).expect(200);
-      expect(ids(res.body.items)).toEqual([P.pythagoras]);
+      const res = await ctx().api.as('jan').get(`/problems?scope=public&ids=${P.pythagorasWorking}`).expect(200);
+      expect(ids(res.body.items)).toEqual([P.pythagorasWorking]);
       expect(res.body.meta.total).toBe(1);
     });
 
     it.skip('applies the same visibility and scope rules (no foreign private problem, no set children) [R-007 not in mock]', async () => {
       const res = await ctx()
         .api.as('jan')
-        .get(`/problems?scope=mine&ids=${P.circle}&ids=${P.evaPrivate}&ids=${P.childA}`)
+        .get(`/problems?scope=mine&ids=${P.circleWorking}&ids=${P.evaPrivate}&ids=${P.childA}`)
         .expect(200);
-      expect(ids(res.body.items)).toEqual([P.circle]);
+      expect(ids(res.body.items)).toEqual([P.circleWorking]);
     });
 
     it.skip('more than 100 ids → 400 VALIDATION_FAILED [R-007 not in mock]', async () => {
-      const many = Array.from({ length: 101 }, () => `ids=${P.circle}`).join('&');
+      const many = Array.from({ length: 101 }, () => `ids=${P.circleWorking}`).join('&');
       expectError(await ctx().api.as('jan').get(`/problems?scope=public&${many}`), 400, 'VALIDATION_FAILED');
     });
   });
