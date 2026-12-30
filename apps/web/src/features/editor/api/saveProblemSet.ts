@@ -1,4 +1,3 @@
-import { blocksToMarkdown } from '../lib/blocksToMarkdown'
 import { subproblemName } from '../lib/subproblemLabel'
 import type { ProblemDetail, ProblemDraft, Sqid, SubproblemDraft } from '../types'
 import { problemsApi } from './problemsApi'
@@ -15,7 +14,7 @@ function subproblemAsProblem(
     id: sub.id,
     lockVersion: sub.lockVersion,
     name: subproblemName(main.name, index),
-    assignment: sub.assignment,
+    markdown: sub.markdown,
     solution: sub.solution,
     // Tags and chapters are inherited: a subproblem always has exactly the
     // main problem's. Language and difficulty are only copied when the
@@ -157,10 +156,10 @@ export async function saveProblemSet(draft: ProblemDraft): Promise<ProblemDetail
     if (sub.id === null) continue
 
     const payload = subproblemAsProblem(draft, sub, index)
-    const assignment = blocksToMarkdown(payload.assignment)
-    const result = payload.solution?.length
-      ? blocksToMarkdown(payload.solution) || null
-      : null
+    // Same normalization as problemsApi.toContentPayload, so an unchanged
+    // subproblem compares equal to what the set returned.
+    const assignment = payload.markdown.trim()
+    const result = payload.solution?.trim() || null
     const server = serverChildren.get(sub.id)
 
     if (

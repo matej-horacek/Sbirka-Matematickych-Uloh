@@ -2,34 +2,19 @@ import { defineStore } from 'pinia'
 import { cloneDraft } from '../lib/cloneDraft'
 import { createEmptySubproblemDraft } from '../lib/createEmptyProblemDraft'
 import { subproblemLabel } from '../lib/subproblemLabel'
-import type { Block, ChapterRef, ProblemDraft, TagRef } from '../types'
+import { hasPendingUpload } from '../lib/imageTag'
+import type { ChapterRef, ProblemDraft, TagRef } from '../types'
 
-function validateBlocks(blocks: Block[], prefix = ''): string[] {
+function validateMarkdown(markdown: string, prefix = ''): string[] {
   const errors: string[] = []
 
-  if (blocks.length === 0) {
-    errors.push(`${prefix}Zadání musí mít alespoň jeden blok.`)
+  if (!markdown.trim()) {
+    errors.push(`${prefix}Zadání nesmí být prázdné.`)
   }
 
-  for (const block of blocks) {
-    if (block.type === 'text' && !block.markdown.trim()) {
-      errors.push(`${prefix}Textový blok nesmí být prázdný.`)
-    }
-
-    if (block.type === 'math' && !block.latex.trim()) {
-      errors.push(`${prefix}Matematický výraz nesmí být prázdný.`)
-    }
-
-    if (block.type === 'image' && block.assetId <= 0) {
-      errors.push(`${prefix}Vyberte obrázek.`)
-    }
-
-    if (
-      block.type === 'geogebra' &&
-      (block.assetId <= 0 || block.previewAssetId <= 0)
-    ) {
-      errors.push(`${prefix}GeoGebra blok nemá platný obsah nebo náhled.`)
-    }
+  // `img:temp_<uuid>` is the placeholder of an image that is still uploading.
+  if (hasPendingUpload(markdown)) {
+    errors.push(`${prefix}Počkejte, až se dokončí nahrávání obrázků.`)
   }
 
   return errors
@@ -46,15 +31,15 @@ export const useEditorStore = defineStore('editor', {
       const draft = state.problem
       if (!draft) return []
 
-      const errors = validateBlocks(draft.assignment)
+      const errors = validateMarkdown(draft.markdown)
 
       draft.subproblems.forEach((sub, index) => {
         errors.push(
-          ...validateBlocks(sub.assignment, `Podúloha ${subproblemLabel(index)} `),
+          ...validateMarkdown(sub.markdown, `Podúloha ${subproblemLabel(index)}: `),
         )
       })
 
-      // The same message can appear for several blocks.
+      // The same message can appear for several texts.
       return [...new Set(errors)]
     },
   },
@@ -65,11 +50,10 @@ export const useEditorStore = defineStore('editor', {
       this.isSaved = true
     },
 
-    setAssignment(blocks: Block[]) {
+    setMarkdown(markdown: string) {
       if (!this.problem) return
 
-      // Plain copy: the blocks come from props and may be reactive proxies.
-      this.problem.assignment = cloneDraft(blocks)
+      this.problem.markdown = markdown
       this.isSaved = false
     },
 
@@ -115,11 +99,11 @@ export const useEditorStore = defineStore('editor', {
       this.isSaved = false
     },
 
-    setSubproblemAssignment(key: string, blocks: Block[]) {
+    setSubproblemMarkdown(key: string, markdown: string) {
       const sub = this.problem?.subproblems.find((item) => item.key === key)
       if (!sub) return
 
-      sub.assignment = cloneDraft(blocks)
+      sub.markdown = markdown
       this.isSaved = false
     },
 

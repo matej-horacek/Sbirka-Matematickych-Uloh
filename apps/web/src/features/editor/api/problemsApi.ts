@@ -1,8 +1,6 @@
 import { ApiError, http } from '../../../../shared/api/http'
-import { blocksToMarkdown } from '../lib/blocksToMarkdown'
 import type {
   AddChildRequest,
-  Block,
   ListProblemsParams,
   ProblemCreate,
   ProblemDetail,
@@ -22,13 +20,13 @@ function problemPath(id: Sqid): string {
 }
 
 function toContentPayload(draft: ProblemDraft) {
-  const assignment = blocksToMarkdown(draft.assignment)
+  // The Markdown keeps its `img:<id>` pointers as they are: images are
+  // uploaded separately (POST /images) and the backend links every `img:<id>`
+  // it finds in the text to this problem.
+  const assignment = draft.markdown.trim()
   // A set parent must not have a result (409 SET_PARENT_HAS_RESULT):
   // the results belong to the subproblems.
-  const result =
-    !draft.subproblems?.length && draft.solution?.length
-      ? blocksToMarkdown(draft.solution) || null
-      : null
+  const result = !draft.subproblems?.length ? draft.solution?.trim() || null : null
 
   return {
     name: draft.name,
@@ -45,27 +43,22 @@ function toCreatePayload(draft: ProblemDraft): ProblemCreate {
   return toContentPayload(draft)
 }
 
-function createBlockId(): string {
+function createKey(): string {
   return globalThis.crypto?.randomUUID?.()
-    ?? `block-${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-function markdownToEditorBlock(markdown: string): Block {
-  return { id: createBlockId(), type: 'text', markdown }
+    ?? `sub-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
 /**
- * The backend returns Markdown strings, not structured editor blocks. This
- * adapter restores each field as one editable text block without changing the
- * stored Markdown/LaTeX content.
+ * The backend returns Markdown strings, which is exactly what the editor
+ * works with, so this is a plain field mapping.
  */
 function toContentDraft(problem: ProblemDetail | ProblemDetailCore) {
   return {
     id: problem.id,
     lockVersion: problem.lockVersion ?? null,
     name: problem.name,
-    assignment: [markdownToEditorBlock(problem.assignment)],
-    solution: problem.result ? [markdownToEditorBlock(problem.result)] : null,
+    markdown: problem.assignment,
+    solution: problem.result ?? null,
     difficulty: problem.difficulty ?? null,
     language: problem.language ?? null,
     chapters: problem.chapters.map((chapter) => ({ ...chapter })),
@@ -74,7 +67,7 @@ function toContentDraft(problem: ProblemDetail | ProblemDetailCore) {
 }
 
 function toSubproblemDraft(child: ProblemDetailCore): SubproblemDraft {
-  return { key: createBlockId(), ...toContentDraft(child) }
+  return { key: createKey(), ...toContentDraft(child) }
 }
 
 /** A set's children become the draft's subproblems, in the server's order. */

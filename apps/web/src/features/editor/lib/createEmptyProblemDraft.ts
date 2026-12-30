@@ -7,7 +7,7 @@ export function createEmptyProblemDraft(): ProblemEditorDraft {
 
     name: '',
 
-    assignment: [],
+    markdown: '',
     solution: null,
 
     difficulty: null,
@@ -21,7 +21,7 @@ export function createEmptyProblemDraft(): ProblemEditorDraft {
 }
 
 /**
- * A new subproblem starts with one empty text block. Tags and chapters are
+ * A new subproblem starts with an empty Markdown canvas. Tags and chapters are
  * always taken from the main problem (see saveProblemSet); language and
  * difficulty are copied from it when the subproblem is created.
  */
@@ -31,7 +31,7 @@ export function createEmptySubproblemDraft(): SubproblemDraft {
     id: null,
     lockVersion: null,
     name: '',
-    assignment: [{ id: crypto.randomUUID(), type: 'text', markdown: '' }],
+    markdown: '',
     solution: null,
     difficulty: null,
     language: null,

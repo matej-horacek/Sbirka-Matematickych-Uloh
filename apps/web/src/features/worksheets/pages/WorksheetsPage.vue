@@ -1,12 +1,35 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
+import type { Sqid } from '@/features/editor/types'
+import WorksheetSettingsModal from '@/features/worksheets/components/WorksheetSettingsModal.vue'
 import WorksheetTile from '@/features/worksheets/components/WorksheetTile.vue'
 import { useWorksheetsStore } from '@/features/worksheets/stores/worksheetsStore'
-import type { WorksheetListItem } from '@/features/worksheets/types'
+import type { WorksheetDetail, WorksheetListItem } from '@/features/worksheets/types'
 
 const store = useWorksheetsStore()
+const router = useRouter()
+
+// ---------- the settings window ----------
+// Clicking a tile (or "Nový list") opens it. What happens next is up to the
+// user: close it, save the changes and stay here, or go on to the editor.
+
+const isSettingsOpen = ref(false)
+const settingsId = ref<Sqid | null>(null) // null = a new worksheet
+
+function openSettings(id: Sqid | null) {
+  settingsId.value = id
+  isSettingsOpen.value = true
+}
+
+function onSaved(worksheet: WorksheetDetail) {
+  store.upsert(worksheet)
+}
+
+function openEditor(id: Sqid) {
+  void router.push({ name: 'worksheet-editor', params: { id } })
+}
 
 // idle = the first render, before onMounted has started the request.
 const isLoading = computed(() => store.status === 'loading' || store.status === 'idle')
@@ -48,10 +71,10 @@ async function deleteWorksheet(worksheet: WorksheetListItem) {
     <section class="shelf" aria-label="Moje listy">
       <ul class="worksheets-row" :aria-busy="isLoading">
         <li class="worksheets-row__item">
-          <RouterLink :to="{ name: 'worksheet-editor' }" class="new-tile">
+          <button type="button" class="new-tile" @click="openSettings(null)">
             <span class="new-tile__box" aria-hidden="true" />
             <span class="new-tile__label">Nový list</span>
-          </RouterLink>
+          </button>
         </li>
 
         <template v-if="isLoading">
@@ -65,7 +88,11 @@ async function deleteWorksheet(worksheet: WorksheetListItem) {
 
         <template v-else-if="store.status === 'ready'">
           <li v-for="worksheet in store.items" :key="worksheet.id" class="worksheets-row__item">
-            <WorksheetTile :worksheet="worksheet" @delete="deleteWorksheet" />
+            <WorksheetTile
+              :worksheet="worksheet"
+              @open="openSettings($event.id)"
+              @delete="deleteWorksheet"
+            />
           </li>
         </template>
       </ul>
@@ -88,6 +115,13 @@ async function deleteWorksheet(worksheet: WorksheetListItem) {
         </p>
       </div>
     </div>
+
+    <WorksheetSettingsModal
+      v-model:open="isSettingsOpen"
+      :worksheet-id="settingsId"
+      @saved="onSaved"
+      @edit="openEditor"
+    />
   </main>
 </template>
 
@@ -160,8 +194,14 @@ async function deleteWorksheet(worksheet: WorksheetListItem) {
   flex-direction: column;
   align-items: center;
   gap: 0.4rem;
+  width: 100%;
+  padding: 0;
   color: var(--color-ink);
+  background: none;
+  border: 0;
+  font: inherit;
   text-decoration: none;
+  cursor: pointer;
 }
 
 .new-tile__box {

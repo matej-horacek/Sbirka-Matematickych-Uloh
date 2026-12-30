@@ -1,5 +1,5 @@
 /**
- * Deep copy of editor data (drafts, blocks, tags, chapters).
+ * Deep copy of editor data (drafts, tags, chapters).
  *
  * `structuredClone` throws a DataCloneError when a Vue reactive proxy is
  * anywhere inside the value, and `toRaw()` only unwraps the top level. A draft

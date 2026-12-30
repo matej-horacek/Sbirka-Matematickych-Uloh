@@ -45,6 +45,28 @@ export const useWorksheetsStore = defineStore('worksheets', {
       }
     },
 
+    /**
+     * Puts a worksheet the settings window just saved into the list, so the row
+     * does not have to be loaded again: a new one goes first, an existing one
+     * keeps its place. Takes a WorksheetDetail too, only the list fields are kept.
+     */
+    upsert(worksheet: WorksheetListItem): void {
+      const item: WorksheetListItem = {
+        id: worksheet.id,
+        name: worksheet.name,
+        language: worksheet.language ?? null,
+        difficulty: worksheet.difficulty ?? null,
+        author: worksheet.author,
+        tags: worksheet.tags,
+        chapters: worksheet.chapters,
+        itemCount: worksheet.itemCount,
+      }
+      const index = this.items.findIndex((existing) => existing.id === item.id)
+
+      if (index === -1) this.items.unshift(item)
+      else this.items.splice(index, 1, item)
+    },
+
     async remove(id: Sqid): Promise<void> {
       await worksheetsApi.remove(id)
       this.items = this.items.filter((worksheet) => worksheet.id !== id)

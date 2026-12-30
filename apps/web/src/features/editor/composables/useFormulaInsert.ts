@@ -1,7 +1,9 @@
 import { nextTick, ref, type Ref } from 'vue'
 
 export function findMathAt(text: string, pos: number) {
-  for (const m of text.matchAll(/\$([^$\n]+)\$/g)) {
+  // Inline `$...$` only: the lookarounds skip the `$$` of display math, which
+  // the toolbar also writes now, so editing never cuts a `$$` block in half.
+  for (const m of text.matchAll(/(?<!\$)\$([^$\n]+)\$(?!\$)/g)) {
     const start = m.index!
     const end = start + m[0].length
     if (pos > start && pos < end) return { start, end, latex: m[1] }
