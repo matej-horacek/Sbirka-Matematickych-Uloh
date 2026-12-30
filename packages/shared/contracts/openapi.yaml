@@ -28,8 +28,8 @@ info:
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
-    - 4.3.0 (2026-12-30): images on problems. POST /problems/{id}/attachments is implemented (no longer
-      planned) and ProblemDetail returns `attachments`, also on each set child. Students see the images
+    - 4.3.0 (2026-12-30): images on problems. POST /problems/{id}/attachments and PATCH/DELETE
+      /problems/{id}/attachments/{assetId} are implemented (no longer planned) and ProblemDetail returns `attachments`, also on each set child. Students see the images
       too: `attachments` on SharedProblem and SharedProblemPart, and the new endpoint
       GET /shared/{code}/assets/{assetId}/content, which needs no login.
       SharedWorksheet also returns the worksheet's global `tags` and `chapters`.
@@ -1122,12 +1122,10 @@ paths:
     patch:
       summary: Move or resize an image in a problem
       operationId: updateProblemAttachment
-      x-status: planned
       tags:
         - Attachments
       description: |
-        **Planned, not implemented yet.**
-        Who: the author only, while the problem is PRIVATE (as for adding).
+        Who: the author only, on their working problem (as for adding).
         Send lockVersion and at least one of `afterId`, `placement`, `size`.
         `afterId`: null = first, an assetId = right after that image.
         Raises lockVersion and version. Returns the whole problem.
@@ -1169,12 +1167,10 @@ paths:
     delete:
       summary: Remove an image from a problem
       operationId: removeProblemAttachment
-      x-status: planned
       tags:
         - Attachments
       description: |
-        **Planned, not implemented yet.**
-        Who: the author only, while the problem is PRIVATE (as for adding).
+        Who: the author only, on their working problem (as for adding).
         Only unlinks the image: it stays in your library. The problem's lockVersion goes in If-Match.
         Raises lockVersion and version. Returns 200 with the whole problem (the new lockVersion).
         Codes: 400 VALIDATION_FAILED (missing or malformed If-Match); 403 FORBIDDEN;

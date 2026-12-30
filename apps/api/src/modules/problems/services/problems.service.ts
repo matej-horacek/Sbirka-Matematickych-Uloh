@@ -3,6 +3,7 @@ import type {
   AddAttachmentRequest,
   AddChildRequest,
   ReorderChildRequest,
+  UpdateAttachmentRequest,
   ProblemCreate,
   ProblemDetail,
   ProblemList,
@@ -236,6 +237,27 @@ export class ProblemsService {
   /** addProblemAttachment – the author; a set child through its own id. Returns the whole problem. */
   async addAttachment(user: CurrentUserData, id: number, body: AddAttachmentRequest): Promise<ProblemDetail> {
     return this.detail(await this.attachments.add(user, await this.findOwn(user, id), body), user);
+  }
+
+  /** updateProblemAttachment – the author: move and/or resize an image. */
+  async updateAttachment(
+    user: CurrentUserData,
+    id: number,
+    assetId: number,
+    body: UpdateAttachmentRequest,
+  ): Promise<ProblemDetail> {
+    return this.detail(await this.attachments.update(await this.findOwn(user, id), assetId, body), user);
+  }
+
+  /** removeProblemAttachment – the author; the lock comes from the If-Match header. */
+  async removeAttachment(
+    user: CurrentUserData,
+    id: number,
+    assetId: number,
+    ifMatch: string | undefined,
+  ): Promise<ProblemDetail> {
+    const problem = await this.findOwn(user, id);
+    return this.detail(await this.attachments.remove(problem, assetId, parseIfMatch(ifMatch)), user);
   }
 
   // ---------- facade for other modules (publication) ----------
