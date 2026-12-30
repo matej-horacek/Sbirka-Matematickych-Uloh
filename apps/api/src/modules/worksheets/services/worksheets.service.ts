@@ -25,6 +25,7 @@ import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
 import type { ListWorksheetsQuery } from '../dto/list-worksheets.query.js';
+import type { ContentUrl } from '../../assets/mappers/asset.mapper.js';
 import { toDetail, toListItem, toSharedWorksheet, type WorksheetLookups } from '../mappers/worksheet.mapper.js';
 import {
   WORKSHEETS_REPOSITORY,
@@ -336,13 +337,20 @@ export class WorksheetsService {
    * Student view (anonymous student link): the live worksheet with its live problems, without results,
    * or undefined when the worksheet is deleted. No visibility check: the student link decides access.
    */
-  async sharedView(id: number): Promise<SharedWorksheet | undefined> {
+  async sharedView(id: number, contentUrl: ContentUrl): Promise<SharedWorksheet | undefined> {
     const row = await this.repo.findById(id);
     if (!row) return undefined;
     const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
-    const problems = await this.problems.sharedViewsByIds(ids);
+    const problems = await this.problems.sharedViewsByIds(ids, contentUrl);
     const items = ids.flatMap((pid) => problems.get(pid) ?? []); // deleted problems are left out
     return toSharedWorksheet(row, items, (await this.users.refsByIds([row.authorId])).get(row.authorId));
+  }
+
+  /** Whether sharedView(id) shows this image; undefined when the worksheet is deleted. */
+  async sharedViewShowsImage(id: number, assetId: number): Promise<boolean | undefined> {
+    const row = await this.repo.findById(id);
+    if (!row) return undefined;
+    return this.problems.showsImage((await this.repo.findItems([row.id])).map((i) => i.problemId), assetId);
   }
 
   /** 404 when the worksheet doesn't exist (or is deleted) or the caller can't see it. */

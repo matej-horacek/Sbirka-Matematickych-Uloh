@@ -128,7 +128,10 @@ export class AssetsService {
    * is a stable ETag: when the browser already has it (If-None-Match), the file is not opened at all.
    */
   async content(user: CurrentUserData, id: number, ifNoneMatch: string | undefined): Promise<AssetContent> {
-    const row = await this.findVisible(user, id);
+    return this.open(await this.findVisible(user, id), ifNoneMatch);
+  }
+
+  private async open(row: AssetRow, ifNoneMatch: string | undefined): Promise<AssetContent> {
     const etag = `"${row.sha256}"`;
     if (etagMatches(ifNoneMatch, etag)) return { notModified: true, etag };
 
@@ -150,6 +153,23 @@ export class AssetsService {
       sizeBytes: row.sizeBytes,
       filename: `${encodeId(row.id)}${path.posix.extname(row.storageKey)}`,
     };
+  }
+
+  // ---------- facade for other modules (problems) ----------
+
+  /** Whether the image is in the caller's own library (GET /assets): uploaded by them, live, not a public copy. */
+  async isInLibrary(user: CurrentUserData, id: number): Promise<boolean> {
+    const row = await this.repo.findById(id, user.id);
+    return row !== undefined && isWorkingRow(row);
+  }
+
+  // ---------- facade for other modules (student links) ----------
+
+  /** The file of a live image, WITHOUT an access check: the caller has already decided who may see it. */
+  async contentUnchecked(id: number, ifNoneMatch: string | undefined): Promise<AssetContent> {
+    const row = (await this.rowsByIds([id])).get(id);
+    if (!row) throw ApiError.notFound();
+    return this.open(row, ifNoneMatch);
   }
 
   // ---------- facade for other modules (publication) ----------

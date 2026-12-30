@@ -1,10 +1,12 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import {
+  zAddProblemAttachmentBody,
   zAddSetChildBody,
   zCreateProblemBody,
   zReorderSetChildBody,
   zUpdateProblemBody,
+  type AddAttachmentRequest,
   type AddChildRequest,
   type ReorderChildRequest,
   type ProblemCreate,
@@ -113,6 +115,17 @@ export class ProblemsController {
     const { accepted, problem } = await this.problems.removeSetChild(user, id, childId, ifMatch);
     res.status(accepted ? 202 : 200);
     return problem;
+  }
+
+  /** addProblemAttachment – author only, an image from their own library. 200 with the whole problem. */
+  @Post(':id/attachments')
+  @HttpCode(200)
+  async addAttachment(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id', ParseIdPipe) id: number,
+    @Body(new ZodValidationPipe(zAddProblemAttachmentBody)) body: AddAttachmentRequest,
+  ): Promise<ProblemDetail> {
+    return this.problems.addAttachment(user, id, body);
   }
 
   /** dissolveSet – author only, only on a set. */

@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
+  AddAttachmentRequest,
   AddChildRequest,
   ReorderChildRequest,
   ProblemCreate,
@@ -32,6 +33,7 @@ import { contentFields } from '../domain/content-fields.js';
 import { parentMayHaveResult } from '../domain/set-rules.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
 import type { ListProblemsQuery } from '../dto/list-problems.query.js';
+import type { ContentUrl } from '../../assets/mappers/asset.mapper.js';
 import { toDetail, toListItem, toSharedProblem, type ProblemLookups } from '../mappers/problem.mapper.js';
 import {
   PROBLEMS_REPOSITORY,
@@ -40,6 +42,7 @@ import {
   type NewProblemRevision,
   type ProblemsRepository,
 } from '../repositories/problems.repository.js';
+import { ProblemAttachmentsService } from './problem-attachments.service.js';
 import { ProblemCopiesService } from './problem-copies.service.js';
 import { ProblemRelationsService } from './problem-relations.service.js';
 import { ProblemSetsService } from './problem-sets.service.js';
@@ -55,6 +58,7 @@ export class ProblemsService {
     @Inject(PROBLEMS_REPOSITORY) private readonly repo: ProblemsRepository,
     private readonly sets: ProblemSetsService,
     private readonly copies: ProblemCopiesService,
+    private readonly attachments: ProblemAttachmentsService,
     private readonly relations: ProblemRelationsService,
     private readonly users: UsersService,
     private readonly tags: TagsService,
@@ -229,6 +233,11 @@ export class ProblemsService {
     return { accepted, problem: await this.detail((await this.repo.findById(id))!, user) };
   }
 
+  /** addProblemAttachment – the author; a set child through its own id. Returns the whole problem. */
+  async addAttachment(user: CurrentUserData, id: number, body: AddAttachmentRequest): Promise<ProblemDetail> {
+    return this.detail(await this.attachments.add(user, await this.findOwn(user, id), body), user);
+  }
+
   // ---------- facade for other modules (publication) ----------
   // Data access for the publication service, which makes the decisions. It writes public copies only through
   // these, inside its own transaction (TransactionRunner).
@@ -325,16 +334,28 @@ export class ProblemsService {
 
   /**
    * Student view (anonymous student link): the live problems among `ids` in the student shape, without
-   * results. No visibility check: the student link decides access.
+   * results. No visibility check: the student link decides access. `contentUrl` = the link's route for images.
    */
-  async sharedViewsByIds(ids: number[]): Promise<Map<number, SharedProblem>> {
+  async sharedViewsByIds(ids: number[], contentUrl: ContentUrl): Promise<Map<number, SharedProblem>> {
     const rows: { row: ProblemRow; children: ProblemRow[] }[] = [];
     for (const id of ids) {
       const row = await this.repo.findById(id);
       if (row) rows.push({ row, children: await this.repo.findChildren(row.id) });
     }
-    const lk = await this.lookups(rows.flatMap((r) => [r.row, ...r.children]));
+    const all = rows.flatMap((r) => [r.row, ...r.children]);
+    const lk = {
+      ...(await this.lookups(all)),
+      attachments: await this.attachments.byProblemIds(
+        all.map((r) => r.id),
+        contentUrl,
+      ),
+    };
     return new Map(rows.map(({ row, children }) => [row.id, toSharedProblem(row, children, lk)]));
+  }
+
+  /** Whether sharedViewsByIds(ids) shows this image, on a problem or on a part of a set. */
+  async showsImage(ids: number[], assetId: number): Promise<boolean> {
+    return this.repo.isAttachedWithin(assetId, ids);
   }
 
   /** Which of these ids are live problems (for worksheet item counts). */
@@ -374,7 +395,12 @@ export class ProblemsService {
 
   private async detail(row: ProblemRow, user: CurrentUserData): Promise<ProblemDetail> {
     const children = await this.repo.findChildren(row.id);
-    return toDetail(row, children, await this.lookups([row, ...children]), user.id, await this.publication(row, user));
+    const rows = [row, ...children];
+    const lk = {
+      ...(await this.lookups(rows)),
+      attachments: await this.attachments.byProblemIds(rows.map((r) => r.id)),
+    };
+    return toDetail(row, children, lk, user.id, await this.publication(row, user));
   }
 
   /**

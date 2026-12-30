@@ -398,6 +398,29 @@ export class PrismaProblemsRepository implements ProblemsRepository {
       .sort((a, b) => a.problemId - b.problemId || comparePositions(a.position, b.position));
   }
 
+  /** One query, however many problems: students' browsers call this once per image. */
+  async isAttachedWithin(assetId: number, problemIds: number[]): Promise<boolean> {
+    if (problemIds.length === 0) return false;
+    const row = await this.prisma.db.attachment.findFirst({
+      where: {
+        asset_id: assetId,
+        problem: {
+          deleted_at: null,
+          OR: [
+            { id: { in: problemIds } },
+            {
+              problem_part_problem_part_child_idToproblem: {
+                is: { parent_id: { in: problemIds }, problem_problem_part_parent_idToproblem: { deleted_at: null } },
+              },
+            },
+          ],
+        },
+      },
+      select: { asset_id: true },
+    });
+    return row !== null;
+  }
+
   /** Delete then insert in one transaction, so (problem_id, position) uniqueness never trips halfway. */
   async replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void> {
     await this.prisma.inTransaction(async (tx) => {

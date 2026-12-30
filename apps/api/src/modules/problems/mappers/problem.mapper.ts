@@ -1,4 +1,5 @@
 import type {
+  Attachment,
   ChapterRef,
   LicenseRef,
   ProblemDetail,
@@ -21,6 +22,11 @@ export interface ProblemLookups {
   chapters: Map<number, ChapterRef>;
   licenses: Map<number, LicenseRef>;
   childCounts: Map<number, number>;
+}
+
+/** A detail and the student view also show the images; lists do not load them. */
+export interface ProblemDetailLookups extends ProblemLookups {
+  attachments: Map<number, Attachment[]>;
 }
 
 function pick<T>(ids: number[], map: Map<number, T>): T[] {
@@ -57,7 +63,7 @@ function toSharedSource(source: ContentSourceRow, lk: ProblemLookups): SharedSou
  * A problem as students see it through a student link. Built field by field (not from toListItem), so a
  * new field on problems never reaches students by accident; there is deliberately no `result`.
  */
-export function toSharedProblem(row: ProblemRow, children: ProblemRow[], lk: ProblemLookups): SharedProblem {
+export function toSharedProblem(row: ProblemRow, children: ProblemRow[], lk: ProblemDetailLookups): SharedProblem {
   return {
     id: encodeId(row.id),
     name: row.name,
@@ -65,7 +71,13 @@ export function toSharedProblem(row: ProblemRow, children: ProblemRow[], lk: Pro
     difficulty: row.difficulty,
     author: lk.users.get(row.authorId) ?? { id: encodeId(row.authorId), displayName: '?' },
     source: toSharedSource(row.source, lk),
-    children: children.map((c) => ({ id: encodeId(c.id), name: c.name, assignment: c.assignment })),
+    attachments: lk.attachments.get(row.id) ?? [],
+    children: children.map((c) => ({
+      id: encodeId(c.id),
+      name: c.name,
+      assignment: c.assignment,
+      attachments: lk.attachments.get(c.id) ?? [],
+    })),
   };
 }
 
@@ -84,17 +96,18 @@ export function toListItem(row: ProblemRow, lk: ProblemLookups): ProblemListItem
   };
 }
 
-export function toDetailCore(row: ProblemRow, lk: ProblemLookups): ProblemDetailCore {
+export function toDetailCore(row: ProblemRow, lk: ProblemDetailLookups): ProblemDetailCore {
   return {
     ...toListItem(row, lk),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     source: toSource(row.source, lk),
+    attachments: lk.attachments.get(row.id) ?? [],
   };
 }
 
 /** A set child carries its own lockVersion, for its author only (R-008). */
-function toChild(row: ProblemRow, lk: ProblemLookups, viewerId: number): ProblemDetailCore {
+function toChild(row: ProblemRow, lk: ProblemDetailLookups, viewerId: number): ProblemDetailCore {
   return { ...toDetailCore(row, lk), ...(row.authorId === viewerId && { lockVersion: row.lockVersion }) };
 }
 
@@ -102,7 +115,7 @@ function toChild(row: ProblemRow, lk: ProblemLookups, viewerId: number): Problem
 export function toDetail(
   row: ProblemRow,
   children: ProblemRow[],
-  lk: ProblemLookups,
+  lk: ProblemDetailLookups,
   viewerId: number,
   publication?: Publication | null,
 ): ProblemDetail {
