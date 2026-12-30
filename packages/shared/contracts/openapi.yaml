@@ -32,6 +32,7 @@ info:
       planned) and ProblemDetail returns `attachments`, also on each set child. Students see the images
       too: `attachments` on SharedProblem and SharedProblemPart, and the new endpoint
       GET /shared/{code}/assets/{assetId}/content, which needs no login.
+      SharedWorksheet also returns the worksheet's global `tags` and `chapters`.
 
     - 4.2.0 (2026-12-20): teacher shares. Share a problem, worksheet or image with another teacher
       by email (POST /teacher-shares), list your shares and what was shared with you (GET /teacher-shares,
@@ -3775,9 +3776,11 @@ components:
         author: {$ref: '#/components/schemas/UserRef'}
         tags:
           type: array
+          description: The worksheet's global tags. The teacher's personal tags are left out.
           items: {$ref: '#/components/schemas/TagRef'}
         chapters:
           type: array
+          description: The worksheet's global chapters. The teacher's personal chapters are left out.
           items: {$ref: '#/components/schemas/ChapterRef'}
         items:
           type: array

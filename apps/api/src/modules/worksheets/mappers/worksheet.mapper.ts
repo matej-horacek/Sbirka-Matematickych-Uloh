@@ -39,13 +39,22 @@ export function toListItem(row: WorksheetRow, lk: WorksheetLookups): WorksheetLi
   };
 }
 
-/** A worksheet as students see it through a student link: only what is needed to show and print it. */
-export function toSharedWorksheet(row: WorksheetRow, items: SharedProblem[], author: UserRef | undefined): SharedWorksheet {
+/**
+ * A worksheet as students see it through a student link: only what is needed to show and print it.
+ * Personal tags and chapters are the teacher's own notes (e.g. a class name), so only global ones are shown.
+ */
+export function toSharedWorksheet(
+  row: WorksheetRow,
+  items: SharedProblem[],
+  lk: Pick<WorksheetLookups, 'users' | 'tags' | 'chapters'>,
+): SharedWorksheet {
   return {
     name: row.name,
     language: row.languageCode,
     difficulty: row.difficulty,
-    author: author ?? { id: encodeId(row.authorId), displayName: '?' },
+    author: lk.users.get(row.authorId) ?? { id: encodeId(row.authorId), displayName: '?' },
+    tags: pick(row.tagIds, lk.tags).filter((t) => t.scope === 'global'),
+    chapters: pick(row.chapterIds, lk.chapters).filter((c) => c.scope === 'global'),
     items,
   };
 }

@@ -343,7 +343,11 @@ export class WorksheetsService {
     const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
     const problems = await this.problems.sharedViewsByIds(ids, contentUrl);
     const items = ids.flatMap((pid) => problems.get(pid) ?? []); // deleted problems are left out
-    return toSharedWorksheet(row, items, (await this.users.refsByIds([row.authorId])).get(row.authorId));
+    return toSharedWorksheet(row, items, {
+      users: await this.users.refsByIds([row.authorId]),
+      tags: await this.tags.refsByIds(row.tagIds),
+      chapters: await this.chapters.refsByIds(row.chapterIds),
+    });
   }
 
   /** Whether sharedView(id) shows this image; undefined when the worksheet is deleted. */
