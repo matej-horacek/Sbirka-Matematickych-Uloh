@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import sharp from 'sharp';
 import { encodeId } from '../../../src/common/utils/ids.js';
 import { API_PREFIX } from '../../support/api.js';
@@ -17,20 +14,13 @@ const JANS_EMPTY = encodeId(2);
 
 describe('images in a shared worksheet', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'student-images-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
   let n = 0;
   /** Jan uploads an image, each of another size; `bytes` is the stored file (the server re-encodes uploads). */
   async function upload(): Promise<{ id: string; bytes: Buffer }> {
-    const file = await sharp({ create: { width: ++n, height: 1, channels: 3, background: 'red' } }).png().toBuffer();
+    const file = await sharp({ create: { width: ++n, height: 1, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer();
     const res = await ctx()
       .api.raw()
       .post(`${API_PREFIX}/assets`)
@@ -49,8 +39,7 @@ describe('images in a shared worksheet', () => {
   async function share(worksheetId = JANS): Promise<{ id: string; code: string }> {
     return (await ctx().api.as('jan').post('/student-links', { worksheetId, expiresAt: null }).expect(201)).body;
   }
-  const open = async (code: string) =>
-    (await ctx().api.as('none').get(`/shared/${code}`).expect(200)).body.worksheet;
+  const open = async (code: string) => (await ctx().api.as('none').get(`/shared/${code}`).expect(200)).body.worksheet;
   /** What a student's browser does with <img src>: no cookies, no extra headers. */
   const load = (url: string, headers: Record<string, string> = {}) => ctx().api.raw().get(url).set(headers);
   const urlOf = (code: string, assetId: string) => `${API_PREFIX}/shared/${code}/assets/${assetId}/content`;

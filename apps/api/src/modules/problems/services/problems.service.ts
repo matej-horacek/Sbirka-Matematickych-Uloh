@@ -22,7 +22,7 @@ import type {
 import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
-import { decodeId } from '../../../common/utils/ids.js';
+import { decodeFilterIds } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
@@ -75,8 +75,8 @@ export class ProblemsService {
   // ---------- endpoints ----------
 
   async list(user: CurrentUserData, q: ListProblemsQuery): Promise<ProblemPage> {
-    const tagIds = q.tagId?.map(decodeId).filter((id): id is number => id !== null);
-    const chapterIds = q.chapterId?.map(decodeId).filter((id): id is number => id !== null);
+    const tagIds = decodeFilterIds(q.tagId, 'tagId');
+    const chapterIds = decodeFilterIds(q.chapterId, 'chapterId');
     const { rows, total } = await this.repo.findMany(
       {
         // D-55: mine = the caller's working rows, public = public copies that are PUBLISHED.

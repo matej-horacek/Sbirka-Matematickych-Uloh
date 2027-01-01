@@ -1,42 +1,16 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
-import { authHeaders, type Login } from '../support/auth.js';
+import { type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
-import { buildSet, createProblem, getProblem, publish } from '../support/factory.js';
+import { buildSet, createProblem, getProblem, publish, uploadImage } from '../support/factory.js';
 import { malformedIds, seed, unknownId } from '../support/seed.js';
 
 // addProblemAttachment — POST /problems/{id}/attachments
 // The author of a working problem attaches an image from their own library. afterId: missing = end, null = first,
-// an assetId = right after it. placement defaults to BELOW, size to M. Raises version and lockVersion.
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 
 describe('addProblemAttachment POST /problems/{id}/attachments', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'attach-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
-  async function upload(who: Login = 'eva'): Promise<string> {
-    const res = await ctx()
-      .api.raw()
-      .post(`${API_PREFIX}/assets`)
-      .set(authHeaders(who))
-      .attach('file', PNG_1X1, { filename: 'a.png', contentType: 'image/png' })
-      .expect(201);
-    return res.body.id;
-  }
+  const upload = async (who: Login = 'eva'): Promise<string> => (await uploadImage(ctx().api, who)).id;
   const attach = (who: Login, problemId: string, body: object) =>
     ctx().api.as(who).post(`/problems/${problemId}/attachments`, body);
   const assetIds = (problem: { attachments: { asset: { id: string } }[] }) =>

@@ -1,34 +1,18 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { encodeId } from '../../src/common/utils/ids.js';
 import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
 import { authHeaders } from '../support/auth.js';
 import { expectError, ids } from '../support/expect.js';
-import { approveAll, createProblem, getProblem } from '../support/factory.js';
+import { approveAll, createProblem, getProblem, uploadImage } from '../support/factory.js';
 import { seed, unknownId } from '../support/seed.js';
 
 // Review before publishing (D-64). Eva is VERIFIED, so what she publishes waits for an admin.
 const LICENSE = { licenseId: seed.licenses.cc0 };
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 
 describe('publish requests', () => {
   const ctx = useTestApp();
   const eva = () => ctx().api.as('eva');
   const admin = () => ctx().api.as('admin');
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'review-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
   // One test's leftovers must not show up in the next one's queue.
   afterEach(async () => {
     for (const r of await queue()) await eva().post(`/publish-requests/${r.id}/withdraw`).expect(204);
@@ -181,15 +165,7 @@ describe('publish requests', () => {
   });
 
   it('an image: the admin sees its bytes only through its request', async () => {
-    const img = (
-      await ctx()
-        .api.raw()
-        .post(`${API_PREFIX}/assets`)
-        .set(authHeaders('eva'))
-        .field('name', 'obrázek')
-        .attach('file', PNG_1X1, { filename: 'a.png', contentType: 'image/png' })
-        .expect(201)
-    ).body;
+    const img = await uploadImage(ctx().api, 'eva', 'obrázek');
     await eva().post(`/assets/${img.id}/publish`, LICENSE).expect(202);
     const [request] = await queue();
     const content = (requestId: string, assetId: string) =>

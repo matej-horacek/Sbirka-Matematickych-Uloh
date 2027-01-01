@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { Response } from 'supertest';
@@ -9,6 +8,7 @@ import { useTestApp, type TestContext } from '../support/app.js';
 import { authHeaders, type Login } from '../support/auth.js';
 import { contract } from '../support/contract.js';
 import { expectError, ids } from '../support/expect.js';
+import { PNG_1X1 } from '../support/factory.js';
 import { malformedIds, unknownId } from '../support/seed.js';
 
 // Images: uploadAsset POST /assets, listAssets GET /assets, getAsset GET /assets/{id},
@@ -26,11 +26,6 @@ vi.hoisted(() => {
   process.env.STORAGE_MAX_FILE_BYTES = '4096';
 });
 
-// --- test files: real images, because the server decodes them; bytes after the end of a PNG are ignored ---
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 let counter = 0;
 const unique = () => Buffer.from(`#${++counter}`);
 const png = (size?: number) => {
@@ -45,17 +40,7 @@ const svg = () => Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>a
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 describe('Assets (images)', () => {
-  // Uploads go to a throwaway folder, not apps/api/storage. Registered before useTestApp(), so it runs
-  // first: the storage disk reads STORAGE_ROOT while the app is built.
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'assets-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
+  const storageRoot = process.env.STORAGE_ROOT!; // a throwaway folder, see support/setup-env.ts
 
   const ctx = useTestApp();
 
@@ -146,7 +131,10 @@ describe('Assets (images)', () => {
       });
 
       it('the stored file has no EXIF', async () => {
-        const photo = await square().withExif({ IFD0: { Copyright: 'secret' } }).jpeg().toBuffer();
+        const photo = await square()
+          .withExif({ IFD0: { Copyright: 'secret' } })
+          .jpeg()
+          .toBuffer();
         expect((await sharp(photo).metadata()).exif).toBeDefined();
         const { id } = (await upload(photo)).body;
         const served = (await content(id).expect(200)).body as Buffer;
@@ -222,7 +210,16 @@ describe('Assets (images)', () => {
         ['the file in another field than `file`', png(), { fileField: 'image' }],
         ['two files', png(), { extraFiles: 1 }],
         ['a text field other than `name`', png(), { fields: [['title', 'x']] }],
-        ['two text fields', png(), { fields: [['name', 'a'], ['name', 'b']] }],
+        [
+          'two text fields',
+          png(),
+          {
+            fields: [
+              ['name', 'a'],
+              ['name', 'b'],
+            ],
+          },
+        ],
       ])('%s', async (_, file, o) => {
         const before = await storedFiles();
         expectError(await upload(file, o), 400, 'VALIDATION_FAILED');
@@ -308,12 +305,9 @@ describe('Assets (images)', () => {
       expect(res.body).toEqual({ items: [], meta: { page: 1, limit: 20, total: 0 } });
     });
 
-    it.each(['page=0', 'limit=0', 'limit=101', 'page=abc'])(
-      '400 VALIDATION_FAILED for ?%s',
-      async (q) => {
-        expectError(await fresh().api.as('eva').get(`/assets?${q}`), 400, 'VALIDATION_FAILED');
-      },
-    );
+    it.each(['page=0', 'limit=0', 'limit=101', 'page=abc'])('400 VALIDATION_FAILED for ?%s', async (q) => {
+      expectError(await fresh().api.as('eva').get(`/assets?${q}`), 400, 'VALIDATION_FAILED');
+    });
 
     it('401 UNAUTHENTICATED without a token', async () => {
       expectError(await fresh().api.get('/assets'), 401, 'UNAUTHENTICATED');
@@ -338,7 +332,13 @@ describe('Assets (images)', () => {
     });
 
     it.each(malformedIds)('404 (never 500) for the malformed id "%s"', async (bad) => {
-      expectError(await ctx().api.as('eva').get(`/assets/${encodeURIComponent(bad)}`), 404, 'NOT_FOUND');
+      expectError(
+        await ctx()
+          .api.as('eva')
+          .get(`/assets/${encodeURIComponent(bad)}`),
+        404,
+        'NOT_FOUND',
+      );
     });
 
     it('401 UNAUTHENTICATED without a token', async () => {
@@ -431,7 +431,13 @@ describe('Assets (images)', () => {
     });
 
     it.each(malformedIds)('404 (never 500) for the malformed id "%s"', async (bad) => {
-      expectError(await ctx().api.as('eva').delete(`/assets/${encodeURIComponent(bad)}`), 404, 'NOT_FOUND');
+      expectError(
+        await ctx()
+          .api.as('eva')
+          .delete(`/assets/${encodeURIComponent(bad)}`),
+        404,
+        'NOT_FOUND',
+      );
     });
 
     it('401 UNAUTHENTICATED without a token; the image stays', async () => {
@@ -460,10 +466,7 @@ describe('Assets (images)', () => {
 
     it('the contentUrl from the upload works as is', async () => {
       const a = await uploaded();
-      const res = await ctx()
-        .api.raw()
-        .get(a.contentUrl)
-        .set(authHeaders('eva'));
+      const res = await ctx().api.raw().get(a.contentUrl).set(authHeaders('eva'));
       expect(res.status).toBe(200);
     });
 
@@ -483,8 +486,7 @@ describe('Assets (images)', () => {
       expect(res.headers['content-disposition']).toBe(`${disposition}; filename="${a.id}.png"`);
     });
 
-    // The server answers 400, but openapi.yaml does not declare a 400 on getAssetContent yet: unskip once it does.
-    it.skip('400 VALIDATION_FAILED for ?download=yes [spec: 400 missing on getAssetContent]', async () => {
+    it('400 VALIDATION_FAILED for ?download=yes', async () => {
       const a = await uploaded();
       expectError(await content(a.id, { query: '?download=yes' }), 400, 'VALIDATION_FAILED');
     });

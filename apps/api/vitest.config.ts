@@ -27,10 +27,12 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    setupFiles: ['test/support/setup-env.ts'],
     include: ['test/**/*.spec.ts', 'test/**/*.e2e-spec.ts'],
     // Separate processes (not threads), two at a time: memory guard, a runaway test once exhausted all RAM.
+    // CI sets TEST_WORKERS=4.
     pool: 'forks',
-    maxWorkers: 2,
+    maxWorkers: Number(process.env.TEST_WORKERS ?? 2),
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],

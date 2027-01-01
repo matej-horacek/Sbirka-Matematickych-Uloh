@@ -1,47 +1,21 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { API_PREFIX } from '../support/api.js';
 import { useTestApp, type TestContext } from '../support/app.js';
 import { authHeaders, type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
-import { publish } from '../support/factory.js';
+import { publish, uploadImage } from '../support/factory.js';
 import { seed } from '../support/seed.js';
 
 // publishAsset / withdrawAsset — POST /assets/{id}/publish, POST /assets/{id}/withdraw (spec 4.0.0)
 // D-58: the public copy is a new image row that shares the stored file; only its name can change. Published on its
-// own, an image needs a licence (its source's, or licenseId). The uploader only; anyone else gets 404.
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 let counter = 0;
 
 describe('publishAsset POST /assets/{id}/publish', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'asset-publish-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
   async function upload(app: TestContext, who: Login = 'eva'): Promise<{ id: string; name: string }> {
-    const res = await app.api
-      .raw()
-      .post(`${API_PREFIX}/assets`)
-      .set(authHeaders(who))
-      .field('name', `image ${++counter}`)
-      .attach('file', Buffer.concat([PNG_1X1, Buffer.from(`#${counter}`)]), {
-        filename: 'a.png',
-        contentType: 'image/png',
-      })
-      .expect(201);
-    expect(res.body.publication).toBeNull();
-    return res.body;
+    const image = await uploadImage(app.api, who, `image ${++counter}`);
+    expect(image.publication).toBeNull();
+    return image;
   }
 
   it('makes a public copy that shares the file; anyone can read it, the working image stays private', async () => {

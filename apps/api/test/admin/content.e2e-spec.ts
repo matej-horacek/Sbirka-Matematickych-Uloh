@@ -1,33 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { encodeId } from '../../src/common/utils/ids.js';
 import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
 import { authHeaders } from '../support/auth.js';
 import { expectError, ids } from '../support/expect.js';
-import { buildSet, createProblem, createPublished, getProblem, publish } from '../support/factory.js';
+import { buildSet, createProblem, createPublished, getProblem, publish, uploadImage } from '../support/factory.js';
 import { seed } from '../support/seed.js';
 
 // Block, unblock and remove public content (D-65). The working row and other teachers' copies are never touched.
 const LICENSE = { licenseId: seed.licenses.cc0 };
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 const reason = { reason: 'Chyba v zadání.' };
 
 describe('admin content moderation', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'moderation-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
   const admin = () => ctx().api.as('admin');
   const jan = () => ctx().api.as('jan');
   const petr = () => ctx().api.as('petr');
@@ -127,15 +111,7 @@ describe('admin content moderation', () => {
 
   it('an image: blocked → its bytes are 404; removed → off the public problem, the working one keeps it', async () => {
     const { api, store } = ctx();
-    const img = (
-      await api
-        .raw()
-        .post(`${API_PREFIX}/assets`)
-        .set(authHeaders('jan'))
-        .field('name', 'obrázek')
-        .attach('file', PNG_1X1, { filename: 'a.png', contentType: 'image/png' })
-        .expect(201)
-    ).body;
+    const img = await uploadImage(ctx().api, 'jan', 'obrázek');
     const p = await createProblem(api, 'jan');
     await jan().post(`/problems/${p.id}/attachments`, { lockVersion: p.lockVersion, assetId: img.id }).expect(200);
     const publicProblem = (await publish(api, 'jan', `/problems/${p.id}`, LICENSE)).publication.publicId;

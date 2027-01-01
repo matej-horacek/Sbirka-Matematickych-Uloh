@@ -1,46 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
 import { authHeaders, type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
+import { uploadImage } from '../support/factory.js';
 import { seed, unknownId } from '../support/seed.js';
 
 // copyAsset — POST /assets/{id}/copy (spec 4.2.0), every response checked against openapi.yaml.
 // Anyone who can see the image gets their own working image that shares the stored file (D-58).
-// Source as for problems: OWN → LICENSED_USE citing the uploader, licence inherited; your own copy keeps yours.
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
-let counter = 0;
 
 describe('copyAsset POST /assets/{id}/copy', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'asset-copy-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
-  async function upload(who: Login, name: string): Promise<string> {
-    const res = await ctx()
-      .api.raw()
-      .post(`${API_PREFIX}/assets`)
-      .set(authHeaders(who))
-      .field('name', name)
-      .attach('file', Buffer.concat([PNG_1X1, Buffer.from(`#${++counter}`)]), {
-        filename: 'a.png',
-        contentType: 'image/png',
-      })
-      .expect(201);
-    return res.body.id;
-  }
+  const upload = async (who: Login, name: string): Promise<string> => (await uploadImage(ctx().api, who, name)).id;
   /** Jan uploads and publishes under CC BY 4.0; returns the working id and the public copy's id. */
   async function jansPublishedImage(name: string): Promise<{ working: string; publicId: string }> {
     const working = await upload('jan', name);
@@ -51,7 +22,7 @@ describe('copyAsset POST /assets/{id}/copy', () => {
     return { working, publicId: res.body.publication.publicId };
   }
 
-  it("a published image: your own new working image, same file, citing the uploader, licence kept", async () => {
+  it('a published image: your own new working image, same file, citing the uploader, licence kept', async () => {
     const { api, store } = ctx();
     const { publicId } = await jansPublishedImage('Trojúhelník');
     const res = await api.as('eva').post(`/assets/${publicId}/copy`).expect(201);

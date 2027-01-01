@@ -122,8 +122,7 @@ describe('listProblems GET /problems', () => {
       );
     });
 
-    it.skip('a malformed tagId/chapterId never widens the result (400, or no matches) [R-013]', async () => {
-      // Mock: invalid Sqids are dropped from the filter, the filter becomes empty and ALL problems match.
+    it('a malformed tagId/chapterId never widens the result (400, or no matches) [R-013]', async () => {
       for (const q of ['tagId=!!!', 'chapterId=!!!']) {
         const res = await ctx().api.as('jan').get(`/problems?scope=mine&${q}`);
         if (res.status === 200) expect(res.body.items).toEqual([]);
@@ -133,8 +132,7 @@ describe('listProblems GET /problems', () => {
   });
 
   describe('overflowing ids [R-021]', () => {
-    // Still skipped: the unparseable id is dropped and the filter widens to everything (R-013, out of scope for I2).
-    it.skip('a tagId/chapterId that decodes beyond the safe integer range never causes a 500 [R-021, needs R-013]', async () => {
+    it('a tagId/chapterId that decodes beyond the safe integer range never causes a 500 [R-021]', async () => {
       for (const bad of overflowIds) {
         for (const q of [`tagId=${bad}`, `chapterId=${bad}`]) {
           const res = await ctx().api.as('jan').get(`/problems?scope=mine&${q}`);

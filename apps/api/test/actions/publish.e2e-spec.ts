@@ -147,7 +147,7 @@ describe('publishProblem POST /problems/{id}/publish', () => {
       await api.as('jan').post(`/problems/${other.id}/publish`).expect(200);
     });
 
-    it.skip('a licenseId that decodes beyond the safe integer range never causes a 500 [R-021]', async () => {
+    it('a licenseId that decodes beyond the safe integer range never causes a 500 [R-021]', async () => {
       const { api } = ctx();
       const p = await createProblem(api, 'jan');
       const res = await api

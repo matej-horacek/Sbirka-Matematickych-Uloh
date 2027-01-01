@@ -121,8 +121,7 @@ describe('getProblem GET /problems/{id}', () => {
       );
     });
 
-    it.skip('an id that decodes beyond the safe integer range → 404, never 500 [R-021]', async () => {
-      // Mock: decodeId re-encodes the decoded number, Sqids throws "Encoding supports numbers between 0 and …", the filter answers 500.
+    it('an id that decodes beyond the safe integer range → 404, never 500 [R-021]', async () => {
       for (const bad of overflowIds) expectError(await ctx().api.as('jan').get(`/problems/${bad}`), 404, 'NOT_FOUND');
     });
 

@@ -1,44 +1,20 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
 import { authHeaders, type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
-import { createProblem, getProblem, publish } from '../support/factory.js';
+import { createProblem, getProblem, publish, uploadImage } from '../support/factory.js';
 import { seed, unknownId } from '../support/seed.js';
 
 // Images in the text (D-68): `![alt](img:<assetId>)` in the assignment or result.
 const LICENSE = { licenseId: seed.licenses.cc0 };
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 const img = (id: string) => `![obr|60%](img:${id})`;
 /** The one image id in a text. */
 const idIn = (text: string) => /img:(\w+)/.exec(text)![1];
 
 describe('images in the text of a problem', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'inline-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
-  async function upload(who: Login = 'jan'): Promise<string> {
-    const res = await ctx()
-      .api.raw()
-      .post(`${API_PREFIX}/assets`)
-      .set(authHeaders(who))
-      .attach('file', PNG_1X1, { filename: 'a.png', contentType: 'image/png' })
-      .expect(201);
-    return res.body.id;
-  }
+  const upload = async (who: Login = 'jan'): Promise<string> => (await uploadImage(ctx().api, who)).id;
   const bytes = (who: Login, id: string) =>
     ctx().api.raw().get(`${API_PREFIX}/assets/${id}/content`).set(authHeaders(who));
   const shown = (p: { attachments: { asset: { id: string }; placement: string }[] }) =>

@@ -1,48 +1,25 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
 import { authHeaders, type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
-import { buildSet, createProblem, getProblem } from '../support/factory.js';
+import { buildSet, createProblem, getProblem, uploadImage } from '../support/factory.js';
 import { malformedIds, seed, unknownId } from '../support/seed.js';
 
 // updateProblemAttachment — PATCH /problems/{id}/attachments/{assetId}: move (afterId) and/or resize (placement, size).
-// removeProblemAttachment — DELETE, the lock in If-Match: unlinks the image, which stays in the library.
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 
 describe('managing the images of a problem', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'manage-attachments-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
-  async function upload(): Promise<string> {
-    const res = await ctx()
-      .api.raw()
-      .post(`${API_PREFIX}/assets`)
-      .set(authHeaders('eva'))
-      .attach('file', PNG_1X1, { filename: 'a.png', contentType: 'image/png' })
-      .expect(201);
-    return res.body.id;
-  }
+  const upload = async (): Promise<string> => (await uploadImage(ctx().api, 'eva')).id;
   /** Attaches `count` new images to Eva's problem, in order; returns their ids and the problem's lockVersion. */
   async function withImages(problemId: string, count: number) {
     let { lockVersion } = await getProblem(ctx().api, 'eva', problemId);
     const images: string[] = [];
     for (let i = 0; i < count; i++) {
       const assetId = await upload();
-      const res = await ctx().api.as('eva').post(`/problems/${problemId}/attachments`, { lockVersion, assetId }).expect(200);
+      const res = await ctx()
+        .api.as('eva')
+        .post(`/problems/${problemId}/attachments`, { lockVersion, assetId })
+        .expect(200);
       lockVersion = res.body.lockVersion;
       images.push(assetId);
     }

@@ -73,8 +73,7 @@ describe('deleteProblem DELETE /problems/{id}', () => {
       await store.expectRecord('problems', P.set);
     });
 
-    it.skip('the code is IS_SET_CHILD [R-010]', async () => {
-      // Mock: 409 SET_CHILD_EDIT_VIA_PARENT (the 1.0.x name; 2.0.0 renamed it).
+    it('the code is IS_SET_CHILD [R-010]', async () => {
       expectError(await fresh().api.as('jan').delete(`/problems/${P.childA}`), 409, 'IS_SET_CHILD');
     });
   });

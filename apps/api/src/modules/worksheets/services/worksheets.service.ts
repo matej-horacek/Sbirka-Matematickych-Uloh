@@ -13,7 +13,7 @@ import { ErrorCode } from '@matematika/contracts';
 import type { PublishStatus, WorksheetRow } from '../../../database/mock-database.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
-import { decodeId } from '../../../common/utils/ids.js';
+import { decodeFilterIds, decodeId } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
 import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
@@ -53,8 +53,8 @@ export class WorksheetsService {
 
   /** D-55: mine = the caller's working worksheets, public = PUBLISHED public copies. Unknown filter ids are ignored. */
   async list(user: CurrentUserData, q: ListWorksheetsQuery): Promise<WorksheetPage> {
-    const tagIds = q.tagId?.map(decodeId).filter((id): id is number => id !== null);
-    const chapterIds = q.chapterId?.map(decodeId).filter((id): id is number => id !== null);
+    const tagIds = decodeFilterIds(q.tagId, 'tagId');
+    const chapterIds = decodeFilterIds(q.chapterId, 'chapterId');
     const { rows, total } = await this.repo.findMany(
       {
         ...(q.scope === 'mine'

@@ -34,6 +34,7 @@ info:
       it from (students have a different one than teachers). Other image sources answer 400. Copies and public
       copies get their own images, with the ids in the text changed; copies now keep attached images too.
       `assignment` and `result` have at most 50 000 characters. New code IMAGE_NOT_AVAILABLE (409, publishing).
+      GET /problems and GET /worksheets answer 400 for a malformed `tagId` or `chapterId` (before, it was ignored).
 
     - 4.5.0 (2027-01-01): review and administration (D-64..D-67). Publishing by a VERIFIED_TEACHER now waits
       for an admin: POST /problems|worksheets|assets/{id}/publish answers **202** with the unchanged item, and
@@ -2056,6 +2057,8 @@ paths:
               $ref: '#/components/headers/AssetETag'
             Cache-Control:
               $ref: '#/components/headers/AssetCacheControl'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':

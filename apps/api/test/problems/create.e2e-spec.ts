@@ -173,8 +173,8 @@ describe('createProblem POST /problems', () => {
   });
 
   describe('spec 2.0.0: one problem per create', () => {
-    it.skip('a `children` array (1.0.x whole-set create) does not create children [R-011]', async () => {
-      // 2.0.0 removed `children` from ProblemCreate: "Creates one problem." The mock still builds a whole set.
+    it('a `children` array (1.0.x whole-set create) does not create children [R-011]', async () => {
+      // 2.0.0 removed `children` from ProblemCreate: "Creates one problem."
       const { api, store } = ctx();
       const before = await store.countRecords('problems');
       const res = await api.as('jan').post('/problems', {

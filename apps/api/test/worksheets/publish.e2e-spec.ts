@@ -1,12 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { encodeId } from '../../src/common/utils/ids.js';
 import { API_PREFIX } from '../support/api.js';
 import { useTestApp, type TestContext } from '../support/app.js';
 import { authHeaders } from '../support/auth.js';
 import { expectError, ids } from '../support/expect.js';
-import { createProblem } from '../support/factory.js';
+import { createProblem, uploadImage } from '../support/factory.js';
 import { seed } from '../support/seed.js';
 
 // publishWorksheet / withdrawWorksheet — POST /worksheets/{id}/publish, POST /worksheets/{id}/withdraw (spec 4.0.0)
@@ -22,33 +19,9 @@ const PLANIMETRY = encodeId(2);
 /** Eva's private worksheet. */
 const EVA_WS = encodeId(3);
 
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
-
 describe('publishWorksheet POST /worksheets/{id}/publish', () => {
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'publish-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
-
   /** Jan uploads an image (multipart, so not through the JSON client). */
-  async function upload(app: TestContext, name: string): Promise<{ id: string }> {
-    const res = await app.api
-      .raw()
-      .post(`${API_PREFIX}/assets`)
-      .set(authHeaders('jan'))
-      .field('name', name)
-      .attach('file', Buffer.concat([PNG_1X1, Buffer.from(name)]), { filename: 'a.png', contentType: 'image/png' })
-      .expect(201);
-    return res.body;
-  }
+  const upload = (app: TestContext, name: string): Promise<{ id: string }> => uploadImage(app.api, 'jan', name);
 
   describe('the whole tree', () => {
     const ctx = useTestApp();
