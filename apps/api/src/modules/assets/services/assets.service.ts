@@ -4,11 +4,7 @@ import type { Readable } from 'node:stream';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDisk, StorageDisk, StorageFileNotFoundError } from '@nestjs/storage';
 import type { Asset, AssetPage, Publication } from '@matematika/contracts';
-import {
-  ASSETS_REPOSITORY,
-  type AssetsRepository,
-  type NewAssetCopy,
-} from '../repositories/assets.repository.js';
+import { ASSETS_REPOSITORY, type AssetsRepository, type NewAssetCopy } from '../repositories/assets.repository.js';
 import type { AssetRow, PublishStatus } from '../../../database/mock-database.js';
 import { isWorkingRow } from '../../publication-links/domain/working-row.js';
 import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
@@ -28,7 +24,14 @@ import { UsersService } from '../../users/services/users.service.js';
 /** What GET /assets/{id}/content sends: either "your cached copy is still good" or the file itself. */
 export type AssetContent =
   | { notModified: true; etag: string }
-  | { notModified: false; etag: string; body: Readable; mimeType: AssetRow['mimeType']; sizeBytes: number; filename: string };
+  | {
+      notModified: false;
+      etag: string;
+      body: Readable;
+      mimeType: AssetRow['mimeType'];
+      sizeBytes: number;
+      filename: string;
+    };
 
 @Injectable()
 export class AssetsService {
@@ -75,26 +78,29 @@ export class AssetsService {
    * keeps your source (none stays none).
    */
   async copy(user: CurrentUserData, id: number): Promise<Asset> {
-    const original = await this.findVisible(user, id);
-    const callerOwns = original.uploadedBy === user.id;
+    const row = await this.insertLibraryCopy(user.id, await this.findVisible(user, id));
+    return toAsset(row, null); // a new working image was never published
+  }
+
+  private async insertLibraryCopy(userId: number, original: AssetRow): Promise<AssetRow> {
+    const callerOwns = original.uploadedBy === userId;
     let source = original.source;
     if (!callerOwns || source !== null) {
       const uploader = (await this.users.refsByIds([original.uploadedBy])).get(original.uploadedBy);
       source = sourceForCopy(original.source ?? OWN_SOURCE, uploader?.displayName ?? '?', callerOwns);
     }
-    const row = await this.repo.insertCopy({
+    return this.repo.insertCopy({
       storageKey: original.storageKey,
       name: original.name,
       mimeType: original.mimeType,
       sizeBytes: original.sizeBytes,
       sha256: original.sha256,
       status: original.status,
-      uploadedBy: user.id,
+      uploadedBy: userId,
       publishStatus: 'PRIVATE',
       source,
       deletedAt: null,
     });
-    return toAsset(row, null); // a new working image was never published
   }
 
   /** GET /assets: one page of the user's own library (scope=mine) or of the public library (scope=public). */
@@ -163,6 +169,23 @@ export class AssetsService {
   async isInLibrary(user: CurrentUserData, id: number): Promise<boolean> {
     const row = await this.repo.findById(id, user.id);
     return row !== undefined && isWorkingRow(row);
+  }
+
+  /** Those of `ids` that are in the user's own library (as isInLibrary). */
+  async libraryIds(userId: number, ids: number[]): Promise<Set<number>> {
+    const rows = [...(await this.rowsByIds(ids)).values()];
+    return new Set(rows.filter((r) => r.uploadedBy === userId && isWorkingRow(r)).map((r) => r.id));
+  }
+
+  /**
+   * The user's own image with the same stored file as `original`, for a copied problem: one they already have, else
+   * a new copy, so copying many problems with the same image doesn't fill the library with duplicates.
+   * No access check: the caller has already decided that the user may copy the problem.
+   */
+  async ownCopyOf(userId: number, original: AssetRow): Promise<number> {
+    if (original.uploadedBy === userId && isWorkingRow(original)) return original.id;
+    const existing = await this.repo.findWorkingByStorageKey(userId, original.storageKey);
+    return (existing ?? (await this.insertLibraryCopy(userId, original))).id;
   }
 
   // ---------- facade for other modules (student links) ----------

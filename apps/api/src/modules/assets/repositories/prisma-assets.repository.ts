@@ -118,6 +118,15 @@ export class PrismaAssetsRepository implements AssetsRepository {
       return row ? toAssetRow(row) : undefined;
     }
 
+    async findWorkingByStorageKey(userId: number, storageKey: string): Promise<AssetRow | undefined> {
+      const row = await this.prisma.db.asset.findFirst({
+        where: { uploaded_by: userId, storage_key: storageKey, deleted_at: null, publish_status: 'PRIVATE' },
+        orderBy: { id: 'asc' },
+        include: ASSET_INCLUDE,
+      });
+      return row ? toAssetRow(row) : undefined;
+    }
+
     async findByIds(ids: number[]): Promise<AssetRow[]> {
       if (ids.length === 0) return [];
       const rows = await this.prisma.db.asset.findMany({

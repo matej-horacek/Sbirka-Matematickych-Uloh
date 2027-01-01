@@ -554,6 +554,8 @@ enum asset_type {
 enum attachment_placement {
   BELOW
   RIGHT
+  /// In the problem's text (`img:<id>`); kept in step with the text on every save.
+  INLINE
 }
 
 enum attachment_size {

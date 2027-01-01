@@ -404,6 +404,7 @@ Enum asset_type {
 Enum attachment_placement {
   BELOW
   RIGHT
+  INLINE
 }
 
 Enum attachment_size {

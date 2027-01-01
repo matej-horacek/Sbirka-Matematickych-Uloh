@@ -14,6 +14,7 @@ import { ProblemAttachmentsService } from './services/problem-attachments.servic
 import { ProblemCopiesService } from './services/problem-copies.service.js';
 import { ProblemRelationsService } from './services/problem-relations.service.js';
 import { ProblemSetsService } from './services/problem-sets.service.js';
+import { ProblemTextService } from './services/problem-text.service.js';
 import { ProblemsService } from './services/problems.service.js';
 
 @Module({
@@ -25,6 +26,7 @@ import { ProblemsService } from './services/problems.service.js';
     ProblemCopiesService,
     ProblemSetsService,
     ProblemAttachmentsService,
+    ProblemTextService,
     ProblemsService,
   ],
   // Other modules get only the facade.

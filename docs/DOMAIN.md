@@ -1,7 +1,7 @@
 # Problem domain: how problems work
 
 This file describes the problem model as it stands on 2027-01-01 (a short overview is in `Doc.md`): what each property means, which operation changes it, and which operations write to rows other than the one in the request.
-Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (4.5.0) and the database is `schema.prisma`.
+Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (4.6.0) and the database is `schema.prisma`.
 
 Every rule carries a tag:
 
@@ -95,7 +95,7 @@ The public copy has its own `version`. It goes up only when a publish changes th
 | `original_problem_id`, `original_problem_version` | the original's id and its current `version` [code] |
 | source | OWN → `LICENSED_USE` with `"Převzato od: <displayName>"`; LICENSED_USE and FREE_USE keep their type and citation; **copying your own OWN problem stays OWN with no citation** (O-4). The licence is always inherited. [code] |
 | tags, chapters | only the global ones, unless the caller owns the original (then all of them) [code] |
-| attachments | **not copied yet**: the copy has no images [spec] |
+| attachments | the caller gets their own image rows that share the stored files; one they already have is reused. Deleted and blocked images are left out [code, D-68] |
 | children | copying a **set** copies every child (recursively, keeping positions); each child copy links to its own original child. Copying a **child** gives a standalone problem; the original set is not changed. [code] |
 
 The original is never written to by a copy.
@@ -207,7 +207,8 @@ A worksheet is the author's ordered list of problems to print or hand out. Only 
 - An `asset` is a row in the uploader's library that points to a stored file. PNG, JPEG, WebP or GIF; hidden data such as the GPS location is removed on upload. [code, D-52]
 - It is shown with a problem through an `attachment` row (place, size, order). Only images from your own library can be attached. [code]
 - Publishing a problem publishes its attached images. Copies and public copies share the same stored file, so a file may only be deleted when no asset uses it. [code, D-58]
-- The editor also writes images into the text as `![...](img:<id>)`. **The backend doesn't read these**, so such an image isn't published with the problem, and others can't load it. [open]
+- An image can also be in the text: `![...](img:<id>)`. Every save checks that it is from your library and links it with the placement `INLINE`, so it is published, copied and shown to students like an attached one. Copies get their own ids in the text. [code, D-68]
+- A teacher who was sent a problem or worksheet by a teacher share can't load its images yet; a copy of it works. [open]
 - Not built: images on worksheets, cleaning up unused files.
 
 ## 11. Sharing

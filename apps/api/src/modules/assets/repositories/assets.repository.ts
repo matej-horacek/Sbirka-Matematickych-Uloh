@@ -42,6 +42,8 @@ export interface AssetsRepository {
   findVisible(id: number, userId: number): Promise<AssetRow | undefined>;
   /** Live assets by id, no owner check (the publication service reads public copies). */
   findByIds(ids: number[]): Promise<AssetRow[]>;
+  /** The user's live working asset with this stored file, if they have one. */
+  findWorkingByStorageKey(userId: number, storageKey: string): Promise<AssetRow | undefined>;
   /** A public copy: shares the stored file of its working row; its source is a new content_source row. */
   insertCopy(data: NewAssetCopy): Promise<AssetRow>;
   /** Patches a public copy's name and status. */

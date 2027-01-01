@@ -19,6 +19,7 @@ import type {
   ProblemRow,
   PublishStatus,
 } from '../../../database/mock-database.js';
+import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { decodeId } from '../../../common/utils/ids.js';
@@ -47,6 +48,7 @@ import { ProblemAttachmentsService } from './problem-attachments.service.js';
 import { ProblemCopiesService } from './problem-copies.service.js';
 import { ProblemRelationsService } from './problem-relations.service.js';
 import { ProblemSetsService } from './problem-sets.service.js';
+import { ProblemTextService } from './problem-text.service.js';
 
 
 /**
@@ -57,6 +59,8 @@ import { ProblemSetsService } from './problem-sets.service.js';
 export class ProblemsService {
   constructor(
     @Inject(PROBLEMS_REPOSITORY) private readonly repo: ProblemsRepository,
+    @Inject(TRANSACTION_RUNNER) private readonly tx: TransactionRunner,
+    private readonly text: ProblemTextService,
     private readonly sets: ProblemSetsService,
     private readonly copies: ProblemCopiesService,
     private readonly attachments: ProblemAttachmentsService,
@@ -98,10 +102,12 @@ export class ProblemsService {
     const tagIds = (await this.relations.tagIds(user.id, body.tagIds)) ?? [];
     const chapterIds = (await this.relations.chapterIds(user.id, body.chapterIds)) ?? [];
 
-    const row = await this.repo.insert({
+    const text = await this.text.prepare(user, { assignment: body.assignment, result: body.result });
+
+    const data: NewProblem = {
       name: body.name!,
-      assignment: body.assignment!,
-      result: body.result ?? null,
+      assignment: text.assignment!,
+      result: text.result ?? null,
       languageCode: body.language ?? null,
       difficulty: body.difficulty ?? null,
       authorId: user.id,
@@ -125,6 +131,11 @@ export class ProblemsService {
       },
       tagIds,
       chapterIds,
+    };
+    const row = await this.tx.run(async () => {
+      const created = await this.repo.insert(data);
+      await this.attachments.syncText(created);
+      return created;
     });
     return this.detail(row, user);
   }
@@ -150,6 +161,7 @@ export class ProblemsService {
     }
     const tagIds = await this.relations.tagIds(user.id, body.tagIds);
     const chapterIds = await this.relations.chapterIds(user.id, body.chapterIds);
+    const text = await this.text.prepare(user, { assignment: body.assignment, result: body.result });
 
     // The problem, or the set it belongs to, is published and the author is not trusted.
     const parent = row.parentId === null ? undefined : await this.repo.findById(row.parentId);
@@ -160,16 +172,20 @@ export class ProblemsService {
     }
 
     // TODO: a trusted user's minor edit bumps minor_version instead of version.
-    const updated = await this.repo.updateIfLockVersion(row.id, body.lockVersion, {
-      ...contentFields(body),
-      ...(tagIds && { tagIds }),
-      ...(chapterIds && { chapterIds }),
-      version: row.version + 1,
+    const updated = await this.tx.run(async () => {
+      const saved = await this.repo.updateIfLockVersion(row.id, body.lockVersion, {
+        ...contentFields(body),
+        ...text,
+        ...(tagIds && { tagIds }),
+        ...(chapterIds && { chapterIds }),
+        version: row.version + 1,
+      });
+      if (!saved) throw this.lockMismatch();
+      await this.attachments.syncText(saved);
+      // The set as it is after the write, so a child moved in meanwhile still bumps the right set.
+      if (saved.parentId !== null) await this.repo.incrementVersion(saved.parentId);
+      return saved;
     });
-    if (!updated) throw this.lockMismatch();
-
-    // The set as it is after the write, so a child moved in meanwhile still bumps the right set.
-    if (updated.parentId !== null) await this.repo.incrementVersion(updated.parentId);
     return { accepted: false, problem: await this.detail(updated, user) };
   }
 

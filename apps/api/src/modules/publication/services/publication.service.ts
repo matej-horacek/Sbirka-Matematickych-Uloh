@@ -22,6 +22,7 @@ import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/tr
 import { AssetsService } from '../../assets/services/assets.service.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
 import { ProblemsService } from '../../problems/services/problems.service.js';
+import { imagesIn, replaceImageIds } from '../../problems/domain/problem-text.js';
 import type { AttachmentData } from '../../problems/repositories/problems.repository.js';
 import { isWorkingRow } from '../../publication-links/domain/working-row.js';
 import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
@@ -298,6 +299,7 @@ export class PublicationService {
       this.assertNotBlocked(current, `"${p.name}"`);
       const licenseId = await this.licenseFor(run, p.source.licenseId, `"${p.name}"`);
       const own = attachments.filter((a) => a.problemId === p.id && assetRows.has(a.assetId));
+      this.assertImagesLinked(p, new Set(own.map((a) => a.assetId)));
       const nodes: ProblemNode['attachments'] = [];
       for (const row of own) nodes.push({ row, asset: await this.planAttachedAsset(run, assetRows.get(row.assetId)!) });
       const node: ProblemNode = {
@@ -316,6 +318,17 @@ export class PublicationService {
     const childNodes: ProblemNode[] = [];
     for (const c of children) childNodes.push(await nodeOf(c, []));
     return nodeOf(working, childNodes);
+  }
+
+  /** Every image in the text must be linked (a save does that) and not deleted: otherwise others would see it broken. */
+  private assertImagesLinked(p: ProblemRow, linked: Set<number>): void {
+    for (const image of [...imagesIn(p.assignment), ...imagesIn(p.result ?? '')]) {
+      if (image.kind === 'library' && linked.has(image.id)) continue;
+      throw ApiError.conflict(
+        ErrorCode.IMAGE_NOT_AVAILABLE,
+        `An image in the text of "${p.name}" is missing. Replace or remove it, and save the problem.`,
+      );
+    }
   }
 
   /** An attached image: the author's working image is published with the problem; a public one is used as it is. */
@@ -439,10 +452,27 @@ export class PublicationService {
     // The public copy as it is now, before any write (for the version decision).
     const before = current && (await this.snapshotOfPublicProblem(current));
 
+    // Images: the public problem shows the public copies of the images, at the same places and in the text.
+    const attachments: AttachmentData[] = [];
+    const publicIds = new Map<number, number>();
+    for (const { row, asset } of node.attachments) {
+      const assetId = await this.applyAsset(run, asset, node.licenseId);
+      publicIds.set(row.assetId, assetId);
+      attachments.push({
+        assetId,
+        position: row.position,
+        placement: row.placement,
+        size: row.size,
+      });
+    }
+    const text = {
+      assignment: replaceImageIds(working.assignment, publicIds),
+      result: working.result === null ? null : replaceImageIds(working.result, publicIds),
+    };
+
     const fields = {
       name: working.name,
-      assignment: working.assignment,
-      result: working.result,
+      ...text,
       languageCode: working.languageCode,
       difficulty: working.difficulty,
       tagIds: working.tagIds,
@@ -479,19 +509,14 @@ export class PublicationService {
     }
     if (publicChildren.length) await this.problems.renumberChildren(publicRow.id, publicChildren);
 
-    // Images: the public problem shows the public copies of the images, at the same places.
-    const attachments: AttachmentData[] = [];
-    for (const { row, asset } of node.attachments) {
-      attachments.push({
-        assetId: await this.applyAsset(run, asset, node.licenseId),
-        position: row.position,
-        placement: row.placement,
-        size: row.size,
-      });
-    }
     await this.problems.replaceAttachments(publicRow.id, attachments);
 
-    const after: ProblemSnapshot = { ...this.problemContent(working), children: publicChildren, attachments };
+    const after: ProblemSnapshot = {
+      ...this.problemContent(working),
+      ...text,
+      children: publicChildren,
+      attachments,
+    };
     const change: Change = before ? problemChange(after, before, childChanged) : 'content';
     if (current && change === 'content') await this.problems.updateRow(current.id, { version: current.version + 1 });
     if (current && change === 'minor') {

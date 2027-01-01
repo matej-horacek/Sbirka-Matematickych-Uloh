@@ -1,5 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, type AddAttachmentRequest, type Attachment, type UpdateAttachmentRequest } from '@matematika/contracts';
+import {
+  ErrorCode,
+  type AddAttachmentRequest,
+  type Attachment,
+  type UpdateAttachmentRequest,
+} from '@matematika/contracts';
 import type { AttachmentRow, ProblemRow } from '../../../database/mock-database.js';
 import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
@@ -8,9 +13,20 @@ import { decodeId } from '../../../common/utils/ids.js';
 import { positionAt } from '../../../common/utils/position.js';
 import { toAssetRef, type ContentUrl } from '../../assets/mappers/asset.mapper.js';
 import { AssetsService } from '../../assets/services/assets.service.js';
-import { PROBLEMS_REPOSITORY, type AttachmentData, type ProblemsRepository } from '../repositories/problems.repository.js';
+import { imageIdsIn } from '../domain/problem-text.js';
+import {
+  PROBLEMS_REPOSITORY,
+  type AttachmentData,
+  type ProblemsRepository,
+} from '../repositories/problems.repository.js';
 
+const INLINE_MESSAGE = 'This image is a part of the text. Change the text instead.';
 const LOCK_MESSAGE = 'Someone saved this problem in between. Reload and try again.';
+
+/** The rows in the given order, all renumbered (see common/utils/position.ts). */
+export function numbered(rows: Omit<AttachmentData, 'position'>[]): AttachmentData[] {
+  return rows.map((a, i) => ({ assetId: a.assetId, placement: a.placement, size: a.size, position: positionAt(i) }));
+}
 
 /** Images shown with a problem. */
 @Injectable()
@@ -50,6 +66,7 @@ export class ProblemAttachmentsService {
     const existing = await this.repo.findAttachments([problem.id]);
     const current = existing.find((a) => a.assetId === assetId);
     if (!current) throw ApiError.notFound();
+    if (current.placement === 'INLINE') throw ApiError.badRequest(INLINE_MESSAGE);
     if (body.afterId === undefined && body.placement === undefined && body.size === undefined) {
       throw ApiError.badRequest('Send at least one of afterId, placement, size.');
     }
@@ -74,12 +91,34 @@ export class ProblemAttachmentsService {
   /** removeProblemAttachment: unlinks the image, which stays in the library. The lock came in If-Match, so 412. */
   async remove(problem: ProblemRow, assetId: number, lockVersion: number): Promise<ProblemRow> {
     const existing = await this.repo.findAttachments([problem.id]);
-    const rest = existing.filter((a) => a.assetId !== assetId);
-    if (rest.length === existing.length) throw ApiError.notFound();
+    const current = existing.find((a) => a.assetId === assetId);
+    if (!current) throw ApiError.notFound();
+    if (current.placement === 'INLINE') throw ApiError.badRequest(INLINE_MESSAGE);
+    // The text may show the same image: then the link stays, for the text only.
+    const inText = imageIdsIn(problem.assignment, problem.result).includes(assetId);
+    const rest = existing.flatMap((a) =>
+      a !== current ? [a] : inText ? [{ ...a, placement: 'INLINE' as const }] : [],
+    );
 
     const updated = lockVersion === problem.lockVersion ? await this.save(problem, rest) : null;
     if (!updated) throw ApiError.preconditionFailed(ErrorCode.LOCK_MISMATCH, LOCK_MESSAGE);
     return updated;
+  }
+
+  /**
+   * Links the images that the saved text shows (INLINE) and unlinks the ones it no longer shows. Images attached by
+   * hand stay. Everything that follows attachments (publishing, copying, student links) then works for both.
+   * Call in the transaction that saves the text.
+   */
+  async syncText(problem: ProblemRow): Promise<void> {
+    const shown = imageIdsIn(problem.assignment, problem.result);
+    const existing = await this.repo.findAttachments([problem.id]);
+    const own = await this.assets.libraryIds(problem.authorId, shown);
+    const kept = existing.filter((a) => a.placement !== 'INLINE' || shown.includes(a.assetId));
+    const added = shown.filter((id) => own.has(id) && !existing.some((a) => a.assetId === id));
+    if (added.length === 0 && kept.length === existing.length) return;
+    const rows = [...kept, ...added.map((assetId) => ({ assetId, placement: 'INLINE' as const, size: 'M' as const }))];
+    await this.repo.replaceAttachments(problem.id, numbered(rows));
   }
 
   /**
@@ -120,10 +159,7 @@ export class ProblemAttachmentsService {
         version: problem.version + 1,
       });
       if (!updated) return null;
-      await this.repo.replaceAttachments(
-        problem.id,
-        rows.map((a, i) => ({ assetId: a.assetId, placement: a.placement, size: a.size, position: positionAt(i) })),
-      );
+      await this.repo.replaceAttachments(problem.id, numbered(rows));
       if (updated.parentId !== null) await this.repo.incrementVersion(updated.parentId);
       return updated;
     });

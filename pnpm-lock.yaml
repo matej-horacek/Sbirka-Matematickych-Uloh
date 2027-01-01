@@ -90,6 +90,9 @@ importers:
       jose:
         specifier: ^6.2.16
         version: 6.2.16
+      markdown-it:
+        specifier: ^15.0.3
+        version: 15.0.3
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2

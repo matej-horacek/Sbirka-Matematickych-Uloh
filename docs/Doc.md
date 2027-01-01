@@ -5,7 +5,6 @@ Problems, Sets and Worksheets can all be published. A verified teacher's publish
 ## Problems
 #### What it is
 - basic building block
-#### TODO:
 - contains text and image IDs that describe what image the text contains
 #### Who owns the problems
 - a user that creates or copies them
@@ -32,7 +31,7 @@ Problems, Sets and Worksheets can all be published. A verified teacher's publish
 #### What it is
 - image record rows that connect files in storage to a DB record
 - can be added into a problem by adding an id
-- not built yet: the backend doesn't read these ids from the text
+- only your own images; saving checks it, and copies get their own ids
 
 
 

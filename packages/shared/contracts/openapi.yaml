@@ -28,6 +28,13 @@ info:
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 4.6.0 (2027-01-01): images in the text (D-68). An image written into `assignment` or `result` as
+      `![alt](img:<assetId>)` must be from your own library and is linked to the problem when it is saved:
+      it is listed in `attachments` with the new placement INLINE, where `contentUrl` is the address to load
+      it from (students have a different one than teachers). Other image sources answer 400. Copies and public
+      copies get their own images, with the ids in the text changed; copies now keep attached images too.
+      `assignment` and `result` have at most 50 000 characters. New code IMAGE_NOT_AVAILABLE (409, publishing).
+
     - 4.5.0 (2027-01-01): review and administration (D-64..D-67). Publishing by a VERIFIED_TEACHER now waits
       for an admin: POST /problems|worksheets|assets/{id}/publish answers **202** with the unchanged item, and
       nothing public changes until the request is approved. Trusted teachers and admins still get 200 at once.
@@ -107,7 +114,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 4.5.0
+  version: 4.6.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -3617,7 +3624,10 @@ components:
       required: [asset, placement, size]
       properties:
         asset: {$ref: '#/components/schemas/AssetRef'}
-        placement: {$ref: '#/components/schemas/AttachmentPlacement'}
+        placement:
+          type: string
+          enum: [BELOW, RIGHT, INLINE]
+          description: INLINE = shown inside the text (`img:<id>`), so don't show it again next to it.
         size: {$ref: '#/components/schemas/AttachmentSize'}
     AddAttachmentRequest:
       type: object
@@ -3726,7 +3736,13 @@ components:
 
     ProblemName: { type: string, minLength: 1, maxLength: 255 }
     WorksheetName: { type: string, minLength: 1, maxLength: 255 }
-    ProblemAssignment: { type: string, minLength: 1 }
+    ProblemAssignment:
+      type: string
+      minLength: 1
+      maxLength: 50000
+      description: |
+        Markdown with math. `![alt](img:<assetId>)` shows an image from the author's library; other image sources
+        are refused (400). Load it from the `contentUrl` of the attachment with the same id.
 
     TagRef:
       type: object
@@ -3780,7 +3796,7 @@ components:
       properties:
         name: { $ref: '#/components/schemas/ProblemName' }
         assignment: { $ref: '#/components/schemas/ProblemAssignment' }
-        result: {type: string, nullable: true}
+        result: {type: string, nullable: true, maxLength: 50000}
         language: {type: string, nullable: true, example: cs}
         difficulty: {type: integer, nullable: true, minimum: 1, maximum: 10}
 
@@ -4569,6 +4585,7 @@ components:
             409 REQUEST_RESOLVED - the publish request is not waiting any more (approved, rejected or withdrawn)
             409 ALREADY_BLOCKED - blocking or removing content that is already blocked
             409 NOT_BLOCKED - unblocking content that is not blocked
+            409 IMAGE_NOT_AVAILABLE - publishing a problem whose text shows a missing image
             409 EMAIL_TAKEN - register with an email that already has an account
             409 USERNAME_TAKEN - register with a username that is already used
             409 ALREADY_ATTACHED - the image is already on this problem or worksheet

@@ -65,6 +65,17 @@ export class MockAssetsRepository implements AssetsRepository {
     return this.db.assets.filter((a) => ids.includes(a.id) && a.deletedAt === null).map((a) => ({ ...a }));
   }
 
+  async findWorkingByStorageKey(userId: number, storageKey: string): Promise<AssetRow | undefined> {
+    const row = this.db.assets.find(
+      (a) =>
+        a.uploadedBy === userId &&
+        a.storageKey === storageKey &&
+        a.deletedAt === null &&
+        a.publishStatus === 'PRIVATE',
+    );
+    return row ? { ...row } : undefined;
+  }
+
   async insertCopy(data: NewAssetCopy): Promise<AssetRow> {
     const row: AssetRow = { ...data, source: data.source && { ...data.source }, id: this.db.newAssetId(), createdAt: new Date() };
     this.db.assets.push(row);
