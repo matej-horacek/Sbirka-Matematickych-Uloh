@@ -17,4 +17,12 @@ export const worksheetRoutes: RouteRecordRaw[] = [
     // The editor has its own header, which takes the place of the site navbar.
     meta: { hideNavbar: true },
   },
+  {
+    // The student view of a shared worksheet, no login.
+    path: '/s/:code',
+    name: 'shared-worksheet',
+    component: () => import('./pages/SharedWorksheetPage.vue'),
+    props: true,
+    meta: { anyone: true, hideNavbar: true },
+  },
 ]

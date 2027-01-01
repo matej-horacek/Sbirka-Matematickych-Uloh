@@ -1,8 +1,8 @@
 <script setup lang="ts" generic="T extends { id: string; name: string }">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
-// A multi-select in a dropdown: the button shows the current choice on one line,
-// so the header keeps its height however many items are picked.
+// A multi-select in a dropdown: the button shows every picked item as a chip
+// inside it, and grows to more lines when they do not fit on one.
 const props = defineProps<{
   label: string
   options: T[]
@@ -20,7 +20,6 @@ const trigger = ref<HTMLButtonElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
 
 const selectedIds = computed(() => new Set(selected.value.map((item) => item.id)))
-const summary = computed(() => selected.value.map((item) => item.name).join(', '))
 const showSearch = computed(() => props.options.length > 8)
 
 // Everything on offer plus what is already picked (so a loaded worksheet never
@@ -91,9 +90,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown)
       @click="open = !open"
     >
       <span class="select__label">{{ label }}</span>
-      <span class="select__value" :class="{ 'select__value--empty': selected.length === 0 }">
-        {{ summary || 'Vybrat' }}
+      <span v-if="selected.length" class="select__chips">
+        <span v-for="item in selected" :key="item.id" class="select__chip">{{ item.name }}</span>
       </span>
+      <span v-else class="select__empty-value">Vybrat</span>
       <span class="select__caret" aria-hidden="true" />
     </button>
 
@@ -136,13 +136,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown)
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  max-width: 18rem;
-  padding: 0.4rem 0.9rem;
+  max-width: 100%;
+  padding: 0.35rem 0.9rem;
   color: var(--color-ink);
   background: var(--color-surface);
   border: 1px solid var(--color-border-strong);
-  border-radius: 999px;
+  border-radius: 1.4rem;
   font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -165,15 +166,21 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown)
   font-weight: 700;
 }
 
-.select__value {
+.select__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
   min-width: 0;
-  overflow: hidden;
-  color: var(--color-ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.select__value--empty {
+.select__chip {
+  padding: 0.05rem 0.6rem;
+  background: var(--color-primary-soft);
+  border-radius: 999px;
+  overflow-wrap: anywhere;
+}
+
+.select__empty-value {
   color: var(--color-muted);
 }
 

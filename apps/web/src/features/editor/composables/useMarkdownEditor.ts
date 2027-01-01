@@ -13,8 +13,6 @@ import {
 
 import type { ImageAlign } from '../../../../shared/lib/markdownRenderer'
 
-export type EditorViewMode = 'source' | 'rendered'
-
 export interface InsertImageOptions {
   /** Alt text for the finished tag (default: the file name without extension). */
   alt?: string
@@ -22,7 +20,7 @@ export interface InsertImageOptions {
 
 /**
  * Everything the Markdown editor does with its textarea: inserting syntax at
- * the cursor, toolbar formatting, the Source / Rendered switch and the image
+ * the cursor, toolbar formatting and the image
  * pipeline (paste, drop, file picker, GeoGebra PNG).
  *
  * `getMarkdown` has to return the CURRENT text synchronously, also right after
@@ -41,8 +39,6 @@ export function useMarkdownEditor(
   getMarkdown: () => string,
   setMarkdown: (value: string) => void,
 ) {
-  const viewMode = ref<EditorViewMode>('source')
-
   /** image id (or temp id) -> blob: URL, for instant previews. */
   const pendingImages = reactive<Record<string, string>>({})
   const uploading = ref(0)
@@ -180,10 +176,8 @@ export function useMarkdownEditor(
   // Size and alignment of the image at the caret
   // ---------------------------------------------------------------------------
 
-  /** The image tag the caret is in or right behind (Source view only). */
-  const activeImage = computed(() =>
-    viewMode.value === 'source' ? findImageAt(getMarkdown(), caret.value) : null,
-  )
+  /** The image tag the caret is in or right behind */
+  const activeImage = computed(() => findImageAt(getMarkdown(), caret.value))
 
   function setImageWidth(width: string | null) {
     return applyImageFormat({ width })
@@ -363,7 +357,6 @@ export function useMarkdownEditor(
   }
 
   return {
-    viewMode,
     pendingImages,
     uploading,
     uploadError,

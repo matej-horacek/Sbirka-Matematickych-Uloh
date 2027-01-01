@@ -25,6 +25,8 @@ const props = defineProps<{
   title: string
   problems: ProblemEditorDraft[]
   layout: WorksheetLayout
+  /** Space left and right of the sheet in px. Small previews pass less. */
+  gutter?: number
 }>()
 
 const emit = defineEmits<{ pageCount: [count: number] }>()
@@ -79,7 +81,7 @@ const cssVars = computed(() => paperCssVars(props.layout))
 // A narrow screen scales the sheet down instead of scrolling sideways.
 const zoom = computed(() => {
   if (availableWidth.value === 0) return 1
-  return Math.min(1, Math.max(0.3, (availableWidth.value - 2 * GUTTER_PX) / PAGE_WIDTH_PX))
+  return Math.min(1, Math.max(0.3, (availableWidth.value - 2 * (props.gutter ?? GUTTER_PX)) / PAGE_WIDTH_PX))
 })
 
 function measure() {
@@ -244,5 +246,33 @@ onBeforeUnmount(() => {
 .paper__caption {
   color: #4a585f;
   font-size: 0.8rem;
+}
+
+/* On paper: one sheet per page and nothing else. */
+@media print {
+  .paper__measurer,
+  .paper__caption {
+    display: none;
+  }
+
+  .paper__stack {
+    display: block;
+    zoom: 1 !important; /* overrides the inline screen zoom */
+  }
+
+  .paper__page {
+    display: block;
+    break-after: page;
+  }
+
+  .paper__page:last-child {
+    break-after: auto;
+  }
+
+  /* No min-height: a rounding error would add an empty page. */
+  .sheet {
+    min-height: 0;
+    box-shadow: none;
+  }
 }
 </style>

@@ -1,3 +1,37 @@
+/* ---------- Computer Modern (Latin Modern Roman), files in public/fonts/ ---------- */
+
+@font-face {
+  font-family: "Latin Modern Roman";
+  src: url("/fonts/lmroman10-regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Latin Modern Roman";
+  src: url("/fonts/lmroman10-bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Latin Modern Roman";
+  src: url("/fonts/lmroman10-italic.otf") format("opentype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Latin Modern Roman";
+  src: url("/fonts/lmroman10-bolditalic.otf") format("opentype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   /* Palette (sampled from the reference) */
   --color-bg: #e5fffe;            /* page background */
@@ -28,13 +62,31 @@
 
   /* Layers: keep the MathLive keyboard above the modal */
   --keyboard-zindex: 10000;
-  /* Font for problem content: matches the Computer Modern look of KaTeX */
-  --font-problem: KaTeX_Main, "Latin Modern Roman", "Times New Roman", serif;}
+
+  /* Fonts: Computer Modern everywhere, matching KaTeX formulas */
+  --font-main: "Latin Modern Roman", serif;
+  --font-problem: var(--font-main);
+}
 
 body {
   margin: 0;
+  font-family: var(--font-main);
+  /* font-size: 1.125rem;  uncomment if the text looks too small */
   background: var(--color-bg);
   color: var(--color-ink);
+}
+
+/* Form controls don't inherit the page font by default */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Plain text typed inside MathLive fields */
+math-field {
+  --text-font-family: var(--font-main);
 }
 
 ::selection {

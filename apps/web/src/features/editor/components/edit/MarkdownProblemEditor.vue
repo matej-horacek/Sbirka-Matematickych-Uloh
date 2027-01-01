@@ -4,7 +4,7 @@ import { ref, watch } from 'vue'
 import MarkdownViewer from '../../../../../shared/ui/renderers/MarkdownViewer.vue'
 import { useFormulaInsert } from '../../composables/useFormulaInsert'
 import type { GeoGebraExport } from '../../composables/useGeoGebra'
-import { useMarkdownEditor, type EditorViewMode } from '../../composables/useMarkdownEditor'
+import { useMarkdownEditor } from '../../composables/useMarkdownEditor'
 import { IMAGE_ALIGN_OPTIONS, IMAGE_WIDTH_PRESETS } from '../../lib/imageTag'
 
 import EditorModal from './EditorModal.vue'
@@ -56,7 +56,7 @@ const area = ref<HTMLTextAreaElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const editor = useMarkdownEditor(area, () => text.value, setText)
-const { viewMode, pendingImages, activeImage, uploading, uploadError, isDraggingFiles } = editor
+const { pendingImages, activeImage, uploading, uploadError, isDraggingFiles } = editor
 
 const {
   open: formulaOpen,
@@ -67,11 +67,6 @@ const {
 } = useFormulaInsert(area, () => text.value, setText)
 
 const geogebraOpen = ref(false)
-
-const viewModes: { value: EditorViewMode; label: string }[] = [
-  { value: 'source', label: 'Zdroj' },
-  { value: 'rendered', label: 'Náhled' },
-]
 
 function onInput(event: Event) {
   setText((event.target as HTMLTextAreaElement).value)
@@ -100,7 +95,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
           type="button"
           title="Tučně (Ctrl+B)"
           aria-label="Tučně"
-          :disabled="viewMode !== 'source'"
           @mousedown.prevent
           @click="editor.bold()"
         >
@@ -111,7 +105,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
           type="button"
           title="Kurzíva (Ctrl+I)"
           aria-label="Kurzíva"
-          :disabled="viewMode !== 'source'"
           @mousedown.prevent
           @click="editor.italic()"
         >
@@ -122,7 +115,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
           type="button"
           title="Odrážky"
           aria-label="Odrážky"
-          :disabled="viewMode !== 'source'"
           @mousedown.prevent
           @click="editor.bulletList()"
         >
@@ -133,7 +125,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
           type="button"
           title="Číslovaný seznam"
           aria-label="Číslovaný seznam"
-          :disabled="viewMode !== 'source'"
           @mousedown.prevent
           @click="editor.numberedList()"
         >
@@ -146,7 +137,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
           type="button"
           title="Vzorec v textu: $…$"
           aria-label="Vzorec v textu"
-          :disabled="viewMode !== 'source'"
           @mousedown.prevent
           @click="editor.inlineMath()"
         >
@@ -157,7 +147,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
           type="button"
           title="Vzorec na samostatném řádku: $$…$$"
           aria-label="Vzorec na samostatném řádku"
-          :disabled="viewMode !== 'source'"
           @mousedown.prevent
           @click="editor.displayMath()"
         >
@@ -167,7 +156,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
         <button
           type="button"
           title="Vložit vzorec (klávesnice nebo LaTeX)"
-          :disabled="viewMode !== 'source'"
           @click="startFormula"
         >
           ∑ Vzorec
@@ -178,7 +166,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
         <button
           type="button"
           title="Vložit obrázek"
-          :disabled="viewMode !== 'source'"
           @click="fileInput?.click()"
         >
           Obrázek
@@ -187,7 +174,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
         <button
           type="button"
           title="Nakreslit graf v GeoGebře"
-          :disabled="viewMode !== 'source'"
           @click="geogebraOpen = true"
         >
           GeoGebra
@@ -195,19 +181,6 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
       </div>
 
       <slot name="toolbar" />
-
-      <div class="md-segmented" role="group" aria-label="Zobrazení">
-        <button
-          v-for="mode in viewModes"
-          :key="mode.value"
-          type="button"
-          :class="{ 'md-segmented__item--active': viewMode === mode.value }"
-          :aria-pressed="viewMode === mode.value"
-          @click="viewMode = mode.value"
-        >
-          {{ mode.label }}
-        </button>
-      </div>
 
       <input
         ref="fileInput"
@@ -251,31 +224,35 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
       </div>
     </div>
 
-    <textarea
-      v-show="viewMode === 'source'"
-      ref="area"
-      class="md-textarea"
-      :class="{ 'md-textarea--dragging': isDraggingFiles }"
-      :value="text"
-      :placeholder="placeholder"
-      :aria-label="label"
-      spellcheck="false"
-      rows="8"
-      @input="onInput"
-      @click="editor.syncCaret()"
-      @keyup="editor.syncCaret()"
-      @focus="editor.syncCaret()"
-      @keydown="editor.onKeydown"
-      @paste="editor.onPaste"
-      @dragover="editor.onDragOver"
-      @dragleave="editor.onDragLeave"
-      @drop="editor.onDrop"
-    />
+    <!-- Source on the left, live rendering on the right. -->
+    <div class="md-panes" :class="{ 'md-panes--dragging': isDraggingFiles }">
+      <!-- data-value feeds a hidden copy of the text that sets the height. -->
+      <div class="md-source" :data-value="text">
+        <textarea
+          ref="area"
+          class="md-textarea"
+          :value="text"
+          :placeholder="placeholder"
+          :aria-label="label"
+          spellcheck="false"
+          rows="1"
+          @input="onInput"
+          @click="editor.syncCaret()"
+          @keyup="editor.syncCaret()"
+          @focus="editor.syncCaret()"
+          @keydown="editor.onKeydown"
+          @paste="editor.onPaste"
+          @dragover="editor.onDragOver"
+          @dragleave="editor.onDragLeave"
+          @drop="editor.onDrop"
+        />
+      </div>
 
-    <div v-if="viewMode === 'rendered'" class="md-rendered" aria-live="polite">
-      <MarkdownViewer v-if="text.trim()" :source="text" :pending-images="pendingImages" />
+      <div class="md-rendered" aria-label="Náhled">
+        <MarkdownViewer v-if="text.trim()" :source="text" :pending-images="pendingImages" />
 
-      <p v-else class="md-empty">Zatím tu není nic k zobrazení.</p>
+        <p v-else class="md-empty">Zatím tu není nic k zobrazení.</p>
+      </div>
     </div>
 
     <p v-if="uploading > 0" class="md-status" role="status">Nahrávám obrázek…</p>
@@ -322,6 +299,7 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
 }
 
 .md-toolbar button,
+.md-toolbar :slotted(button),
 .md-image-bar button {
   padding: 6px 10px;
   border: 1px solid var(--color-border-strong);
@@ -332,14 +310,10 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
   cursor: pointer;
 }
 
-.md-toolbar button:hover:not(:disabled),
+.md-toolbar button:hover,
+.md-toolbar :slotted(button:hover),
 .md-image-bar button:hover {
   background: var(--color-tint);
-}
-
-.md-toolbar button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .md-image-bar button.is-active {
@@ -348,60 +322,77 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
   color: var(--color-on-primary);
 }
 
-/* Source | Rendered, pushed to the right end of the toolbar. */
-.md-segmented {
-  display: inline-flex;
-  margin-left: auto;
-}
-
-.md-segmented button {
-  border-radius: 0;
-}
-
-.md-segmented button:first-child {
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-}
-
-.md-segmented button:last-child {
-  margin-left: -1px;
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-}
-
-.md-segmented .md-segmented__item--active {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: #fff;
-}
-
-.md-textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 9rem;
-  padding: 12px;
+/* One box, split by a line. It is as tall as the longer of the two halves. */
+.md-panes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  color: var(--color-ink);
-  font: inherit;
-  line-height: 1.5;
-  resize: vertical;
-  /* Grows with the text where the browser supports it. */
-  field-sizing: content;
 }
 
-.md-textarea--dragging {
+.md-panes:focus-within {
   border-color: var(--color-primary);
+}
+
+.md-panes--dragging {
   outline: 2px dashed var(--color-primary);
   outline-offset: 2px;
 }
 
-.md-rendered {
-  min-height: 9rem;
+/* The textarea and the invisible copy of its text share one grid cell, so the
+   cell (and with it the textarea) grows with the text in every browser. */
+.md-source {
+  display: grid;
+  min-width: 0;
+}
+
+.md-source::after {
+  content: attr(data-value) ' ';
+  visibility: hidden;
+  white-space: pre-wrap;
+}
+
+.md-source::after,
+.md-textarea {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 6rem;
   padding: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  font: inherit;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+.md-textarea {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-ink);
+}
+
+.md-rendered {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 12px;
+  border-left: 1px solid var(--color-border-strong);
   font-family: var(--font-problem);
+}
+
+/* No extra space above the first and below the last paragraph. */
+.md-rendered :deep(p:first-child) {
+  margin-top: 0;
+}
+
+.md-rendered :deep(p:last-child) {
+  margin-bottom: 0;
 }
 
 .md-empty,
@@ -413,5 +404,17 @@ function onGeoGebraConfirm({ file }: GeoGebraExport) {
 .md-error {
   margin: 0;
   color: #991b1b;
+}
+
+@media (max-width: 800px) {
+  .md-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .md-rendered {
+    min-height: 6rem;
+    border-top: 1px solid var(--color-border-strong);
+    border-left: 0;
+  }
 }
 </style>

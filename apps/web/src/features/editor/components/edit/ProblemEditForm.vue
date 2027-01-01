@@ -2,7 +2,6 @@
 import { subproblemLabel } from '../../lib/subproblemLabel'
 import { useEditorStore } from '../../stores/editorStore'
 
-import CategoryPicker from './CategoryPicker.vue'
 import MarkdownProblemEditor from './MarkdownProblemEditor.vue'
 
 const editorStore = useEditorStore()
@@ -23,18 +22,6 @@ function removeSubproblem(key: string, isSaved: boolean) {
 
 <template>
   <div v-if="editorStore.problem" class="problem-edit-form">
-    <section class="categories-section">
-      <h3 class="section-title">Zařazení</h3>
-
-      <CategoryPicker
-        :chapters="editorStore.problem.chapters"
-        :tags="editorStore.problem.tags"
-        :has-subproblems="editorStore.problem.subproblems.length > 0"
-        @update:chapters="editorStore.setChapters($event)"
-        @update:tags="editorStore.setTags($event)"
-      />
-    </section>
-
     <section class="assignment-section">
       <h3 class="section-title">Zadání</h3>
 
