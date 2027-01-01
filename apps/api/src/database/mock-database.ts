@@ -146,7 +146,7 @@ export interface AssetRow {
   storageKey: string;
   /** Name in the uploader's library (1–200 chars, trimmed). Defaults to the uploaded file's name. */
   name: string;
-  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
   sizeBytes: number;
   sha256: string;
   status: asset_status;

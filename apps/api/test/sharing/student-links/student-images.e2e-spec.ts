@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import { encodeId } from '../../../src/common/utils/ids.js';
 import { API_PREFIX } from '../../support/api.js';
 import { useTestApp } from '../../support/app.js';
@@ -13,10 +14,6 @@ import { malformedIds, seed, unknownId } from '../../support/seed.js';
 // Seed: Jan's worksheet 1 holds the set "Řešte rovnice" (parts a) and b)), then "Obsah kruhu"; worksheet 2 is empty.
 const JANS = encodeId(1);
 const JANS_EMPTY = encodeId(2);
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 
 describe('images in a shared worksheet', () => {
   const ctx = useTestApp();
@@ -31,16 +28,17 @@ describe('images in a shared worksheet', () => {
   });
 
   let n = 0;
-  /** Jan uploads an image; each has different bytes. */
+  /** Jan uploads an image, each of another size; `bytes` is the stored file (the server re-encodes uploads). */
   async function upload(): Promise<{ id: string; bytes: Buffer }> {
-    const bytes = Buffer.concat([PNG_1X1, Buffer.from(`#${++n}`)]);
+    const file = await sharp({ create: { width: ++n, height: 1, channels: 3, background: 'red' } }).png().toBuffer();
     const res = await ctx()
       .api.raw()
       .post(`${API_PREFIX}/assets`)
       .set(authHeaders('jan'))
-      .attach('file', bytes, { filename: 'a.png', contentType: 'image/png' })
+      .attach('file', file, { filename: 'a.png', contentType: 'image/png' })
       .expect(201);
-    return { id: res.body.id, bytes };
+    const stored = await ctx().api.raw().get(res.body.contentUrl).set(authHeaders('jan')).expect(200);
+    return { id: res.body.id, bytes: stored.body };
   }
   async function attachTo(problemId: string) {
     const img = await upload();

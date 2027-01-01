@@ -28,6 +28,11 @@ info:
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 4.4.0 (2026-12-30): GIF images (also animated) are accepted: `mimeType` can be image/gif.
+      POST /assets removes hidden data (EXIF, e.g. the GPS location) by re-encoding the image, so the stored
+      file and its `sizeBytes` differ from the uploaded one. A damaged image, or one over 50 megapixels
+      (all frames together), answers 415.
+
     - 4.3.0 (2026-12-30): images on problems. POST /problems/{id}/attachments and PATCH/DELETE
       /problems/{id}/attachments/{assetId} are implemented (no longer planned) and ProblemDetail returns `attachments`, also on each set child. Students see the images
       too: `attachments` on SharedProblem and SharedProblemPart, and the new endpoint
@@ -94,7 +99,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 4.3.0
+  version: 4.4.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -1814,13 +1819,17 @@ paths:
         Who: any logged-in teacher. The image goes into the uploader's own library.
         Exactly one file per request, in the multipart field `file`; to upload several images,
         send several requests (each one succeeds or fails on its own).
-        Allowed types: PNG, JPEG, WebP. The type is read from the file's bytes, not from its
+        Allowed types: PNG, JPEG, WebP, GIF. The type is read from the file's bytes, not from its
         name or the declared Content-Type. SVG is refused (it can carry script).
         Size limit is set by the server (default 5 MiB).
+        The image is re-encoded in the same format to remove hidden data (EXIF, e.g. the GPS location),
+        so the stored file and `sizeBytes` differ from what was sent. Animations are kept.
+        At most 50 megapixels (width × height, all frames together).
         Optional field `name`: the image's name in your library. Missing = the uploaded file's name
         without its extension ("triangle.png" → "triangle"), or "image" when the file has no name.
         Codes: 400 VALIDATION_FAILED (no file, more than one file, a field other than `file` and `name`,
-        or an empty or too long name); 413 FILE_TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE.
+        or an empty or too long name); 413 FILE_TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE
+        (another type, a damaged image, or too many pixels).
       requestBody:
         required: true
         content:
@@ -1829,7 +1838,7 @@ paths:
               $ref: '#/components/schemas/UploadAssetRequest'
             encoding:
               file:
-                contentType: image/png, image/jpeg, image/webp
+                contentType: image/png, image/jpeg, image/webp, image/gif
       responses:
         '201':
           description: Image stored. Returns its details.
@@ -2004,6 +2013,8 @@ paths:
             image/jpeg:
               schema: {type: string, format: binary}
             image/webp:
+              schema: {type: string, format: binary}
+            image/gif:
               schema: {type: string, format: binary}
         '304':
           description: Not modified. The If-None-Match ETag still matches; use the cached copy.
@@ -2533,6 +2544,8 @@ paths:
               schema: {type: string, format: binary}
             image/webp:
               schema: {type: string, format: binary}
+            image/gif:
+              schema: {type: string, format: binary}
         '304':
           description: Not modified. The If-None-Match ETag still matches; use the cached copy.
           headers:
@@ -2923,7 +2936,7 @@ components:
             code: FILE_TOO_LARGE
             detail: The file is larger than 5 MiB.
     UnsupportedMediaType:
-      description: The uploaded file is not an allowed image type.
+      description: The uploaded file is not an allowed image type, is damaged, or has too many pixels.
       content:
         application/problem+json:
           schema:
@@ -2933,7 +2946,7 @@ components:
             title: Unsupported Media Type
             status: 415
             code: UNSUPPORTED_MEDIA_TYPE
-            detail: Only PNG, JPEG and WebP images are allowed.
+            detail: Only PNG, JPEG, WebP and GIF images are allowed.
     InvalidCredentials:
       description: Wrong email or password
       content:
@@ -3028,7 +3041,7 @@ components:
         name: {$ref: '#/components/schemas/AssetName'}
         mimeType:
           type: string
-          enum: [image/png, image/jpeg, image/webp]
+          enum: [image/png, image/jpeg, image/webp, image/gif]
           description: The type read from the file's bytes at upload.
         sizeBytes: {type: integer, minimum: 1, example: 48213}
         createdAt: {type: string, format: date-time}
@@ -3060,7 +3073,7 @@ components:
       required: [id, mimeType, contentUrl]
       properties:
         id: {$ref: '#/components/schemas/Sqid'}
-        mimeType: {type: string, enum: [image/png, image/jpeg, image/webp]}
+        mimeType: {type: string, enum: [image/png, image/jpeg, image/webp, image/gif]}
         contentUrl: {type: string, example: /api/v1/assets/m4Pq7/content}
     AttachmentPlacement:
       type: string
@@ -3901,7 +3914,7 @@ components:
             409 USERNAME_TAKEN - register with a username that is already used
             409 ALREADY_ATTACHED - the image is already on this problem or worksheet
             413 FILE_TOO_LARGE - the uploaded file is bigger than the server allows
-            415 UNSUPPORTED_MEDIA_TYPE - the uploaded file is not PNG, JPEG or WebP
+            415 UNSUPPORTED_MEDIA_TYPE - the uploaded file is not a PNG, JPEG, WebP or GIF, is damaged, or has too many pixels
             410 SHARE_EXPIRED - the student link was revoked or has expired, or its worksheet was deleted
             429 TOO_MANY_ATTEMPTS - too many unknown student link codes; wait Retry-After seconds
 

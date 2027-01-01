@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import type { Response } from 'supertest';
 import { API_PREFIX } from '../support/api.js';
 import { useTestApp, type TestContext } from '../support/app.js';
@@ -13,7 +14,8 @@ import { malformedIds, unknownId } from '../support/seed.js';
 // Images: uploadAsset POST /assets, listAssets GET /assets, getAsset GET /assets/{id},
 // updateAsset PATCH /assets/{id}, deleteAsset DELETE /assets/{id}, getAssetContent GET /assets/{id}/content.
 // Spec: any logged-in teacher uploads into their own library; everything else is uploader-only, 404 otherwise.
-// Type is read from the bytes (PNG, JPEG, WebP), size limit from STORAGE_MAX_FILE_BYTES.
+// Type is read from the bytes (PNG, JPEG, WebP, GIF), size limit from STORAGE_MAX_FILE_BYTES.
+// Every upload is re-encoded to remove hidden data (clean-image.ts; its own tests are in clean-image.spec.ts).
 // deleteAsset is a plain soft delete for now: removing the image from problems and worksheets comes with attachments.
 // Not tested here: the orphan-file cleanup when the DB insert fails
 // (no way to make the insert fail through the API).
@@ -24,7 +26,7 @@ vi.hoisted(() => {
   process.env.STORAGE_MAX_FILE_BYTES = '4096';
 });
 
-// --- test files: only the leading "magic" bytes matter to file-type; the tail makes each file unique ---
+// --- test files: real images, because the server decodes them; bytes after the end of a PNG are ignored ---
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64',
@@ -35,14 +37,10 @@ const png = (size?: number) => {
   const b = Buffer.concat([PNG_1X1, unique()]);
   return size === undefined ? b : Buffer.concat([b, Buffer.alloc(size - b.length)]);
 };
-const jpeg = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.from('JFIF\0'), unique()]);
-const webp = () => {
-  const body = Buffer.concat([Buffer.from('WEBPVP8 '), Buffer.alloc(16), unique()]);
-  const size = Buffer.alloc(4);
-  size.writeUInt32LE(body.length);
-  return Buffer.concat([Buffer.from('RIFF'), size, body]);
-};
-const gif = () => Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(16), unique()]);
+const square = () => sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } });
+const jpeg = () => square().jpeg().toBuffer();
+const webp = () => square().webp().toBuffer();
+const gif = () => square().gif().toBuffer();
 const svg = () => Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
@@ -127,7 +125,7 @@ describe('Assets (images)', () => {
 
   describe('uploadAsset POST /assets', () => {
     describe('happy path (response + disk)', () => {
-      it('201: stores the bytes and returns the details', async () => {
+      it('201: stores the image and returns the details of the stored file', async () => {
         const file = png();
         const before = await storedFiles();
         const res = await upload(file);
@@ -135,7 +133,6 @@ describe('Assets (images)', () => {
         expect(res.body).toMatchObject({
           name: 'triangle',
           mimeType: 'image/png',
-          sizeBytes: file.length,
           contentUrl: `/api/v1/assets/${res.body.id}/content`,
         });
         expect(Date.parse(res.body.createdAt)).not.toBeNaN();
@@ -143,15 +140,27 @@ describe('Assets (images)', () => {
         const added = (await storedFiles()).filter((f) => !before.includes(f));
         expect(added).toHaveLength(1);
         expect(added[0]).toMatch(/^assets\/[0-9a-f-]{36}\.png$/);
-        expect(await readFile(path.join(storageRoot, added[0]))).toEqual(file);
+        const stored = await readFile(path.join(storageRoot, added[0]));
+        expect(res.body.sizeBytes).toBe(stored.length);
+        expect(await sharp(stored).raw().toBuffer()).toEqual(await sharp(file).raw().toBuffer()); // same pixels
+      });
+
+      it('the stored file has no EXIF', async () => {
+        const photo = await square().withExif({ IFD0: { Copyright: 'secret' } }).jpeg().toBuffer();
+        expect((await sharp(photo).metadata()).exif).toBeDefined();
+        const { id } = (await upload(photo)).body;
+        const served = (await content(id).expect(200)).body as Buffer;
+        expect((await sharp(served).metadata()).exif).toBeUndefined();
+        expect(served.includes('secret')).toBe(false);
       });
 
       it.each([
         ['JPEG', jpeg, 'image/jpeg', 'jpg'],
         ['WebP', webp, 'image/webp', 'webp'],
+        ['GIF', gif, 'image/gif', 'gif'],
       ])('accepts %s; the type and extension come from the bytes', async (_, make, mimeType, ext) => {
         const before = await storedFiles();
-        const res = await upload(make(), { filename: 'photo.png', contentType: 'image/png' });
+        const res = await upload(await make(), { filename: 'photo.png', contentType: 'image/png' });
         expect(res.status).toBe(201);
         expect(res.body.mimeType).toBe(mimeType);
         const added = (await storedFiles()).filter((f) => !before.includes(f));
@@ -167,7 +176,6 @@ describe('Assets (images)', () => {
       it('accepts a file of exactly the size limit', async () => {
         const res = await upload(png(MAX_BYTES));
         expect(res.status).toBe(201);
-        expect(res.body.sizeBytes).toBe(MAX_BYTES);
       });
     });
 
@@ -231,7 +239,8 @@ describe('Assets (images)', () => {
 
     describe('415 UNSUPPORTED_MEDIA_TYPE; nothing stored', () => {
       it.each([
-        ['a GIF (an image, but not allowed)', gif(), 'image/gif'],
+        ['a damaged PNG (cut in half)', PNG_1X1.subarray(0, 40), 'image/png'],
+        ['only the first bytes of a GIF', Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(16)]), 'image/gif'],
         ['an SVG (can carry script)', svg(), 'image/svg+xml'],
         ['plain text named .png and declared image/png', Buffer.from('not an image at all'), 'image/png'],
       ])('%s', async (_, file, contentType) => {
@@ -434,9 +443,11 @@ describe('Assets (images)', () => {
   });
 
   describe('getAssetContent GET /assets/{id}/content', () => {
-    it('200: the exact bytes, with type, length, ETag, caching and nosniff headers', async () => {
-      const file = png();
-      const a = (await upload(file)).body;
+    it('200: the stored bytes, with type, length, ETag, caching and nosniff headers', async () => {
+      const before = await storedFiles();
+      const a = (await upload(png())).body;
+      const [key] = (await storedFiles()).filter((f) => !before.includes(f));
+      const file = await readFile(path.join(storageRoot, key));
       const res = await content(a.id).expect(200);
       expect(res.body).toEqual(file);
       expect(res.headers['content-type']).toBe('image/png');
@@ -457,7 +468,7 @@ describe('Assets (images)', () => {
     });
 
     it('the stored type, not the uploaded name: a JPEG uploaded as .png is served as image/jpeg', async () => {
-      const a = (await upload(jpeg(), { filename: 'photo.png' })).body;
+      const a = (await upload(await jpeg(), { filename: 'photo.png' })).body;
       const res = await content(a.id).expect(200);
       expect(res.headers['content-type']).toBe('image/jpeg');
       expect(res.headers['content-disposition']).toBe(`inline; filename="${a.id}.jpg"`);

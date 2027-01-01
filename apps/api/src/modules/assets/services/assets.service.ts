@@ -19,6 +19,7 @@ import type { ListAssetsQuery } from '../dto/list-assets.query.js';
 import { nameFromFilename, type UpdateAssetBody } from '../dto/asset-name.js';
 import { toAsset } from '../mappers/asset.mapper.js';
 import { ApiError } from '../../../common/errors/api-error.js';
+import { cleanImage } from '../../../common/utils/clean-image.js';
 import { encodeId } from '../../../common/utils/ids.js';
 import { sourceForCopy } from '../../problems/domain/copy-rules.js';
 import { OWN_SOURCE } from '../../publication/domain/source-rules.js';
@@ -41,19 +42,20 @@ export class AssetsService {
   ) {}
 
   /**
-   * Writes the file to the disk, then its DB record. `image` was already checked by FileTypeValidationPipe.
+   * Removes hidden data (EXIF), writes the file to the disk, then its DB record. `image` was already checked by
+   * FileTypeValidationPipe. The size and hash describe the stored file, not the uploaded one.
    * `name` missing = the uploaded file's name without its extension.
    */
   async upload(image: UploadedImage, userId: number, name?: string): Promise<Asset> {
-    const { buffer, size, originalname } = image.file;
+    const buffer = await cleanImage(image.file.buffer, image.mimeType);
     const storageKey = `assets/${randomUUID()}.${image.ext}`;
     await this.disk.put(storageKey, buffer);
     try {
       const row = await this.repo.insert({
         storageKey,
-        name: name ?? nameFromFilename(originalname),
+        name: name ?? nameFromFilename(image.file.originalname),
         mimeType: image.mimeType,
-        sizeBytes: size,
+        sizeBytes: buffer.length,
         sha256: createHash('sha256').update(buffer).digest('hex'),
         status: 'READY',
         uploadedBy: userId,

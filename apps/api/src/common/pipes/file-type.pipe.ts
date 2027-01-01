@@ -4,7 +4,7 @@ import { fileTypeFromBuffer } from 'file-type';
 import { ApiError } from '../errors/api-error.js';
 
 /** Image types we accept, with the extension the stored file gets. */
-const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' } as const;
+const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' } as const;
 
 export type ImageMimeType = keyof typeof IMAGE_EXT;
 
@@ -20,7 +20,7 @@ function isImageMimeType(mime: string): mime is ImageMimeType {
 }
 
 /**
- * Checks an uploaded file is a PNG, JPEG or WebP by its magic bytes and returns it with the detected type.
+ * Checks an uploaded file is a PNG, JPEG, WebP or GIF by its magic bytes and returns it with the detected type.
  * Runs after FileInterceptor (multer) has parsed the body; the size limit belongs to multer's `limits`.
  * Usage: `@UploadedFile(FileTypeValidationPipe) image: UploadedImage`
  *   400 VALIDATION_FAILED       no file in the `file` field
@@ -33,7 +33,7 @@ export class FileTypeValidationPipe implements PipeTransform<Express.Multer.File
 
     const detected = await fileTypeFromBuffer(file.buffer);
     if (!detected || !isImageMimeType(detected.mime)) {
-      throw ApiError.unsupportedMediaType('Only PNG, JPEG and WebP images are allowed.');
+      throw ApiError.unsupportedMediaType('Only PNG, JPEG, WebP and GIF images are allowed.');
     }
 
     return { file, mimeType: detected.mime, ext: IMAGE_EXT[detected.mime] };

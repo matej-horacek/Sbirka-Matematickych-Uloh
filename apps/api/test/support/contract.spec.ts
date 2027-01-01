@@ -105,8 +105,8 @@ describe('Contract helper', () => {
       c.check('get', '/assets/abcde/content', { status: 200, headers: png, body: Buffer.alloc(0), text: '' })[0],
     ).toMatch(/body is empty/);
     expect(
-      c.check('get', '/assets/abcde/content', { status: 200, headers: { 'content-type': 'image/gif' }, body: bytes })[0],
-    ).toMatch(/content type "image\/gif" is not declared/);
+      c.check('get', '/assets/abcde/content', { status: 200, headers: { 'content-type': 'image/bmp' }, body: bytes })[0],
+    ).toMatch(/content type "image\/bmp" is not declared/);
   });
 
   it('reports a request that is not in the spec', () => {
