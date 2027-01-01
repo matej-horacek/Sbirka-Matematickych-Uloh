@@ -5,6 +5,7 @@ import ProblemCard from '../components/list/ProblemCard.vue'
 import ProblemFilters from '../components/list/ProblemFilters.vue'
 import ProblemEditDialog from '../components/edit/ProblemEditDialog.vue'
 import ProblemEditForm from '../components/edit/ProblemEditForm.vue'
+import CategoryPicker from '../components/edit/CategoryPicker.vue'
 
 import { useProblemFilters } from '../composables/useProblemFilters'
 import { useEditorStore } from '../stores/editorStore'
@@ -309,73 +310,78 @@ async function deleteProblem(id: Sqid) {
       :title="dialogTitle"
       @cancel="closeEditor"
     >
-      <!-- Problem name -->
-      <div
-        v-if="editorStore.problem"
-        class="form-field"
-      >
-        <label for="problem-name">
-          Název úlohy
-        </label>
+      <!-- Header: name, chapters and tags -->
+      <template #header>
+        <template v-if="editorStore.problem">
+          <input
+            v-model="editorStore.problem.name"
+            type="text"
+            class="text-input problem-name"
+            placeholder="Název úlohy, například: Kvadratické rovnice"
+            aria-label="Název úlohy"
+            autocomplete="off"
+          />
 
-        <input
-          id="problem-name"
-          v-model="editorStore.problem.name"
-          type="text"
-          class="text-input"
-          placeholder="Například: Kvadratické rovnice"
-          autocomplete="off"
-        />
-      </div>
+          <CategoryPicker
+            :chapters="editorStore.problem.chapters"
+            :tags="editorStore.problem.tags"
+            :has-subproblems="editorStore.problem.subproblems.length > 0"
+            @update:chapters="editorStore.setChapters($event)"
+            @update:tags="editorStore.setTags($event)"
+          />
+        </template>
+      </template>
 
       <!-- Assignment editor (Markdown + KaTeX) and subproblems -->
       <ProblemEditForm />
 
-      <!-- Validation errors -->
-      <div
-        v-if="triedToSave && editorStore.errors.length > 0"
-        class="validation-errors"
-        role="alert"
-      >
-        <p>Před uložením opravte následující chyby:</p>
+      <template #footer>
+        <!-- Validation errors -->
+        <div
+          v-if="triedToSave && editorStore.errors.length > 0"
+          class="validation-errors"
+          role="alert"
+        >
+          <p>Před uložením opravte následující chyby:</p>
 
-        <ul>
-          <li
-            v-for="error in editorStore.errors"
-            :key="error"
+          <ul>
+            <li
+              v-for="error in editorStore.errors"
+              :key="error"
+            >
+              {{ error }}
+            </li>
+          </ul>
+        </div>
+
+        <!-- API errors -->
+        <div
+          v-if="saveError"
+          class="validation-errors"
+          role="alert"
+        >
+          <p>{{ saveError }}</p>
+        </div>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="secondary-button"
+            @click="closeEditor"
           >
-            {{ error }}
-          </li>
-        </ul>
-      </div>
+            Zrušit
+          </button>
 
-      <!-- API errors -->
-      <div
-        v-if="saveError"
-        class="validation-errors"
-        role="alert"
-      >
-        <p>{{ saveError }}</p>
-      </div>
-
-      <footer class="dialog-actions">
-        <button
-          type="button"
-          class="secondary-button"
-          @click="closeEditor"
-        >
-          Zrušit
-        </button>
-
-        <button
-          type="button"
-          class="primary-button"
-          :disabled="isSaving"
-          @click="saveProblem"
-        >
-          {{ isSaving ? 'Ukládám…' : 'Uložit úlohu' }}
-        </button>
-      </footer>
+          <button
+            type="button"
+            class="primary-button"
+            :disabled="isSaving"
+            @click="saveProblem"
+          >
+            {{ isSaving ? 'Ukládám…' : 'Uložit úlohu' }}
+          </button>
+        </div>
+      </template>
     </ProblemEditDialog>
   </main>
 </template>
@@ -553,19 +559,14 @@ async function deleteProblem(id: Sqid) {
   border-color: #fecaca;
 }
 
-.form-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 20px;
-}
-
-.form-field label {
-  font-weight: 600;
+.problem-name {
+  flex: 1 1 260px;
+  max-width: 520px;
+  height: 40px;
 }
 
 .validation-errors {
-  margin-top: 20px;
+  margin-bottom: 12px;
   padding: 12px 16px;
   color: #991b1b;
   background: #fef2f2;
@@ -587,9 +588,6 @@ async function deleteProblem(id: Sqid) {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border);
 }
 
 @media (max-width: 600px) {

@@ -6,6 +6,8 @@ import { cloneDraft } from '@/features/editor/lib/cloneDraft'
 import { useUserProblemsStore } from '@/features/editor/stores/userProblems'
 import type { ProblemEditorDraft } from '@/features/editor/types'
 
+import { printComponent } from '../../../../shared/lib/printComponent'
+
 import { saveWorksheet } from '../api/saveWorksheet'
 import { toWorksheetDraft, worksheetsApi } from '../api/worksheetsApi'
 import WorksheetAddProblemsModal from '../components/WorksheetAddProblemsModal.vue'
@@ -111,6 +113,16 @@ function moveProblem(index: number, step: -1 | 1) {
   draft.problems.splice(target, 0, moved)
 }
 
+// ---------- printing ----------
+
+function print() {
+  void printComponent(
+    WorksheetPaper,
+    { title: draft.name, problems: draft.problems, layout: draft.layout },
+    draft.name,
+  )
+}
+
 // ---------- saving ----------
 
 async function save() {
@@ -150,6 +162,8 @@ function cancel() {
         :is-saving="isSaving"
         :ready="loadStatus === 'ready'"
         :page-count="pageCount"
+        :can-print="loadStatus === 'ready' && draft.problems.length > 0"
+        @print="print"
         @add-problems="isPickerOpen = true"
         @save="save"
         @cancel="cancel"

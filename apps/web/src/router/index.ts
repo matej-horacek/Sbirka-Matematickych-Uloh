@@ -21,6 +21,9 @@ const router = createRouter({
 
 // Every page needs a login except those with meta.public (login, register).
 router.beforeEach(async (to) => {
+  // meta.anyone (the shared worksheet): open to everybody, so the session is not even checked.
+  if (to.meta.anyone) return true
+
   const auth = useAuthStore()
   await auth.init() // asks the API once who the cookies belong to (also after a page reload)
 

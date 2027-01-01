@@ -14,12 +14,15 @@ defineProps<{
   /** False while the worksheet loads or when loading failed. */
   ready: boolean
   pageCount: number
+  /** False when there is nothing to print yet. */
+  canPrint: boolean
 }>()
 
 const emit = defineEmits<{
   save: []
   cancel: []
   addProblems: []
+  print: []
 }>()
 
 const name = defineModel<string>('name', { required: true })
@@ -60,14 +63,23 @@ const layout = defineModel<WorksheetLayout>('layout', { required: true })
     <div class="bar__row bar__row--layout">
       <WorksheetLayoutBar v-model:layout="layout" :page-count="pageCount" />
 
-      <button type="button" class="add-btn" :disabled="!ready" @click="emit('addProblems')">
-        <span class="add-btn__icon" aria-hidden="true">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-            <path d="M8 2.5v11M2.5 8h11" />
+      <div class="bar__tools">
+        <button type="button" class="btn" :disabled="!canPrint" @click="emit('print')">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 6V2h7v4M4.5 12H2.5V6h11v6h-2M4.5 9.5h7V14h-7z" />
           </svg>
-        </span>
-        Přidat úlohy
-      </button>
+          Tisk
+        </button>
+
+        <button type="button" class="add-btn" :disabled="!ready" @click="emit('addProblems')">
+          <span class="add-btn__icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M8 2.5v11M2.5 8h11" />
+            </svg>
+          </span>
+          Přidat úlohy
+        </button>
+      </div>
     </div>
   </header>
 </template>
@@ -142,6 +154,15 @@ const layout = defineModel<WorksheetLayout>('layout', { required: true })
   gap: 0.5rem;
 }
 
+/* "Tisk" and "Přidat úlohy", kept together at the right end. */
+.bar__tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.75rem;
+  margin-left: auto;
+}
+
 /* ---------- buttons ---------- */
 .btn {
   display: inline-flex;
@@ -182,7 +203,6 @@ const layout = defineModel<WorksheetLayout>('layout', { required: true })
   flex: none;
   align-items: center;
   gap: 0.6rem;
-  margin-left: auto;
   padding: 0.6rem 1.35rem 0.6rem 0.8rem;
   color: var(--color-on-primary);
   background-color: var(--color-primary);
@@ -250,7 +270,7 @@ const layout = defineModel<WorksheetLayout>('layout', { required: true })
     flex-wrap: wrap;
   }
 
-  .add-btn {
+  .bar__tools {
     margin-left: 0;
   }
 }

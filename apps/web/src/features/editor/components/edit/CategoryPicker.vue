@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useCategoriesStore } from '../../stores/categoriesStore'
 import type { ChapterRef, TagRef } from '../../types'
 
@@ -22,8 +22,33 @@ const emit = defineEmits<{
 
 const categories = useCategoriesStore()
 
+// Only one dropdown is open at a time.
+type Panel = 'chapters' | 'tags'
+
+const root = ref<HTMLElement | null>(null)
+const openPanel = ref<Panel | null>(null)
+
+function togglePanel(panel: Panel) {
+  openPanel.value = openPanel.value === panel ? null : panel
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (!root.value?.contains(event.target as Node)) openPanel.value = null
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') openPanel.value = null
+}
+
 onMounted(() => {
   void categories.load()
+  document.addEventListener('pointerdown', onPointerDown)
+  document.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onPointerDown)
+  document.removeEventListener('keydown', onKeydown)
 })
 
 const chapterFilter = ref('')
@@ -108,34 +133,20 @@ function removeChapter(id: string) {
 </script>
 
 <template>
-  <section class="category-picker" aria-label="Zařazení úloh">
-    <p
-      v-if="categories.status === 'error'"
-      class="category-error"
-      role="alert"
-    >
-      {{ categories.error }}
-      <button type="button" @click="categories.load(true)">Zkusit znovu</button>
-    </p>
+  <div ref="root" class="category-picker" role="group" aria-label="Zařazení úloh">
+    <div class="dropdown">
+      <button
+        type="button"
+        class="dropdown__trigger"
+        :aria-expanded="openPanel === 'chapters'"
+        @click="togglePanel('chapters')"
+      >
+        Okruhy
+        <span v-if="chapters.length" class="dropdown__count">{{ chapters.length }}</span>
+        <span aria-hidden="true">▾</span>
+      </button>
 
-    <div class="category-grid">
-      <!-- Chapters -->
-      <div class="category-column">
-        <h3 class="category-title">Okruhy</h3>
-
-        <ul v-if="chapters.length" class="chip-list">
-          <li v-for="chapter in chapters" :key="chapter.id" class="chip">
-            {{ chapter.name }}
-            <button
-              type="button"
-              :aria-label="`Odebrat okruh ${chapter.name}`"
-              @click="removeChapter(chapter.id)"
-            >
-              ✕
-            </button>
-          </li>
-        </ul>
-
+      <div v-show="openPanel === 'chapters'" class="dropdown__panel">
         <input
           v-model="chapterFilter"
           type="search"
@@ -170,25 +181,26 @@ function removeChapter(id: string) {
             {{ row.chapter.name }}
           </label>
         </div>
+
+        <p v-if="hasSubproblems" class="category-hint">
+          Podúlohy mají stejné okruhy a štítky jako hlavní úloha.
+        </p>
       </div>
+    </div>
 
-      <!-- Tags -->
-      <div class="category-column">
-        <h3 class="category-title">Štítky</h3>
+    <div class="dropdown">
+      <button
+        type="button"
+        class="dropdown__trigger"
+        :aria-expanded="openPanel === 'tags'"
+        @click="togglePanel('tags')"
+      >
+        Štítky
+        <span v-if="tags.length" class="dropdown__count">{{ tags.length }}</span>
+        <span aria-hidden="true">▾</span>
+      </button>
 
-        <ul v-if="tags.length" class="chip-list">
-          <li v-for="tag in tags" :key="tag.id" class="chip">
-            {{ tag.name }}
-            <button
-              type="button"
-              :aria-label="`Odebrat štítek ${tag.name}`"
-              @click="removeTag(tag.id)"
-            >
-              ✕
-            </button>
-          </li>
-        </ul>
-
+      <div v-show="openPanel === 'tags'" class="dropdown__panel">
         <input
           v-model="tagFilter"
           type="search"
@@ -215,39 +227,96 @@ function removeChapter(id: string) {
         >
           Takový štítek neexistuje. Vybírat lze jen z existujících štítků.
         </p>
+
+        <p v-if="hasSubproblems" class="category-hint">
+          Podúlohy mají stejné okruhy a štítky jako hlavní úloha.
+        </p>
       </div>
     </div>
 
-    <p v-if="hasSubproblems" class="category-hint">
-      Podúlohy mají stejné okruhy a štítky jako hlavní úloh.
+    <ul v-if="chapters.length || tags.length" class="chip-list chip-list--selected">
+      <li v-for="chapter in chapters" :key="chapter.id" class="chip">
+        {{ chapter.name }}
+        <button
+          type="button"
+          :aria-label="`Odebrat okruh ${chapter.name}`"
+          @click="removeChapter(chapter.id)"
+        >
+          ✕
+        </button>
+      </li>
+
+      <li v-for="tag in tags" :key="tag.id" class="chip chip--tag">
+        #{{ tag.name }}
+        <button
+          type="button"
+          :aria-label="`Odebrat štítek ${tag.name}`"
+          @click="removeTag(tag.id)"
+        >
+          ✕
+        </button>
+      </li>
+    </ul>
+
+    <p v-if="categories.status === 'error'" class="category-error" role="alert">
+      {{ categories.error }}
+      <button type="button" @click="categories.load(true)">Zkusit znovu</button>
     </p>
-  </section>
+  </div>
 </template>
 
 <style scoped>
 .category-picker {
-  padding: 16px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  display: flex;
+  flex: 1 1 240px;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dropdown {
+  position: relative;
+}
+
+.dropdown__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
   background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+  cursor: pointer;
 }
 
-.category-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 24px;
+.dropdown__count {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary);
+  font-size: 0.85rem;
+  font-weight: 700;
 }
 
-.category-column {
+.dropdown__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 0;
-}
-
-.category-title {
-  margin: 0;
-  font-size: 1rem;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 32px));
+  padding: 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
 }
 
 .category-input {
@@ -300,7 +369,7 @@ function removeChapter(id: string) {
 }
 
 .chapter-tree {
-  max-height: 200px;
+  max-height: 40vh;
   overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--color-border);
@@ -322,6 +391,7 @@ function removeChapter(id: string) {
 }
 
 .category-error {
+  margin: 0;
   color: var(--color-danger);
 }
 </style>
