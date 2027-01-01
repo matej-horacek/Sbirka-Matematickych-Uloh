@@ -1,7 +1,7 @@
 # Problem domain: how problems work
 
-This file describes the problem model as it stands on 2026-11-15 (worksheets in §9 added 2026-11-20): what each property means, which operation changes it, and which operations write to rows other than the one in the request.
-Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (3.0.0) and the database is `schema.prisma`.
+This file describes the problem model as it stands on 2027-01-01 (a short overview is in `Doc.md`): what each property means, which operation changes it, and which operations write to rows other than the one in the request.
+Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (4.5.0) and the database is `schema.prisma`.
 
 Every rule carries a tag:
 
@@ -35,10 +35,10 @@ Everything is a row in `problem`. A set is not a separate entity: it is a proble
 | `id` | integer key | `id` as a Sqid (everyone) | — |
 | `name`, `assignment`, `solution`, `result`, `difficulty`, `language_id` | the content | same names (everyone who can see it); `solution` not in the API yet | PATCH, take-over [spec] |
 | `author_id` | owner; the only person who can edit | `author` (everyone) | never (a copy gets the copier as its author) |
-| `publish_status` | lifecycle (section 5) | `status` (author only) | publish, set operations, dissolve |
+| `publish_status` | lifecycle (section 5) | `status` (author only) | publish, withdraw, admin actions; only on the public copy (section 5) |
 | `lock_version` | concurrency token for editing (section 3) | `lockVersion` (author only, also on each child) | every applied edit of this row |
-| `version` | content version that copy holders compare against (section 3) | `version` (author only) | applied PATCH with a content change; a child's content change and every set structure change also raise the set's version |
-| `minor_version` | small edits that should not notify copy holders | not in the API | applied PATCH that changes only tags or chapters [code, D-15] |
+| `version` | content version that copy holders compare against (section 3) | `version` (author only) | section 3.2 |
+| `minor_version` | small changes that should not notify copy holders | not in the API | section 3.3 |
 | `original_problem_id` | the problem this one was copied from | `originalId` (author only) | copy |
 | `original_problem_version` | the original's `version` at copy (or take-over) time | not exposed | copy; take-over [spec] |
 | `dismissed_update_version` | the original's version the holder chose to ignore | not exposed | dismiss-update [spec] |
@@ -60,44 +60,42 @@ Three numbers on one row, each answering a different question:
 
 ### 3.1 `lock_version` (optimistic lock)
 
-- Starts at 1. The client sends back the value it loaded; a mismatch → 409 `LOCK_MISMATCH` (412 for `DELETE …/children/{childId}`, where it goes in `If-Match: "4"`). [code]
-- **PATCH** checks and raises it inside the UPDATE (`WHERE lock_version = ?`), so two concurrent saves cannot both win. [code, D-11]
-- **The set operations** (add, reorder or remove a child) check the **set's** `lock_version` inside one atomic step that also raises it, raises the set's `version` and rewrites the positions (`restructureIfLockVersion`). Two concurrent structure changes cannot both pass: the loser gets 409 (412 on remove). A copy made for a losing `copyFromId` request is soft-deleted again. [code, D-11]
-- A set and each of its children have **separate** locks. Editing a child's content uses the child's lock and never touches the set's lock. Changing the structure uses the set's lock and never touches the children's locks. So one person can edit a child while another reorders the set. [code]
-- Not raised by: publish, moving a problem into a set or out of it, renumbering positions, dissolve. A client holding the child's old `lockVersion` can still save after the child was moved. [code]
+- Starts at 1. The client sends back the value it loaded. A mismatch is 409 `LOCK_MISMATCH`, or 412 where the value goes in `If-Match` (DELETE). [code]
+- It is checked and raised in one UPDATE (`WHERE lock_version = ?`), so of two saves at the same time only one goes through. This covers editing a problem, its images and the parts of a set. [code, D-11]
+- A set and its parts have **separate** locks: one person can edit a part while another reorders the set. [code]
+- Publishing, and moving a problem in or out of a set, don't raise the problem's own lock. [code]
 
 ### 3.2 `version` (content version)
 
-- Starts at 1. **Only a content change raises it** (name, assignment, result, language, difficulty; `solution` once it is in the API), as an in-place increment. A tags- or chapters-only PATCH raises `minor_version` instead; a PATCH that changes nothing raises only `lock_version`. [code, D-15]
-- **A content change of a set child raises the set's `version` by 1** (`incrementVersion(parentId)`, read after the write, so a child moved in the meantime still bumps the correct set). It does not change the set's `lock_version`. A tags-only child edit does not touch the set. [code, A-08, D-15]
-- **Structure changes** (add, reorder or remove a child) **raise the set's `version`** together with its `lock_version`. [code, Q-004]
-- A PATCH that goes to review (202) changes nothing, so `version` stays the same. [code]
-- Publishing does not change `version`. [code]
-- A copy starts at `version` 1 with its own history; `original_problem_version` remembers where it came from.
+On your own (working) row, `version` goes up by 1 with: [code]
+
+- every saved edit, also one of only tags or chapters;
+- every change of its images;
+- on a set: every saved edit of a part, and every part added, moved or removed (Q-004).
+
+The public copy has its own `version`. It goes up only when a publish changes the content (section 5). A new copy starts at 1, and `original_problem_version` remembers what it was copied from. [code]
 
 ### 3.3 `minor_version`
 
-- Starts at 0. A tags- or chapters-only PATCH raises it (in place). Nothing reads it yet. [code, D-15]
-- A **trusted teacher or admin** can mark an edit as minor. It then raises `minor_version` instead of `version`, so copy holders get no update notice for a typo fix. The auto-approved revision carries `problem_revision.minor = true`. [decided D-16]
-- Anyone else's content edit is always a full version: a "minor" flag from an unreviewed author could carry unwanted content past copy holders. [decided D-16]
-- How the flag reaches the API (e.g. `minor: true` on PATCH) is not in the spec yet.
+- Used only on public copies: a publish that changes only tags or chapters raises it instead of `version`. Nothing reads it yet. [code, D-57]
+- A trusted teacher marking an edit as minor is not built. [decided D-16]
 
 ## 4. Copies and updates
 
 ### 4.1 What a copy is
 
-`POST /problems/{id}/copy`, or `copyFromId` when adding a child to a set. Anyone who can see the original can copy it (their own problems, or published ones). [code]
+`POST /problems/{id}/copy`, or `copyFromId` when adding a child to a set. Anyone who can see the original can copy it (their own, published, or shared with them). [code]
 
 | Copied | How |
 |---|---|
 | content (name, assignment, result, language, difficulty) | as is [code] |
 | author | the caller [code] |
-| status | always `PRIVATE`; a copy added into a set then takes the set's status [code] |
+| status | always `PRIVATE` [code] |
 | `version`, `lock_version` | 1, 1 [code] |
 | `original_problem_id`, `original_problem_version` | the original's id and its current `version` [code] |
 | source | OWN → `LICENSED_USE` with `"Převzato od: <displayName>"`; LICENSED_USE and FREE_USE keep their type and citation; **copying your own OWN problem stays OWN with no citation** (O-4). The licence is always inherited. [code] |
 | tags, chapters | only the global ones, unless the caller owns the original (then all of them) [code] |
-| attachments | rows should point to the same stored images [spec; not built, Phase C] |
+| attachments | **not copied yet**: the copy has no images [spec] |
 | children | copying a **set** copies every child (recursively, keeping positions); each child copy links to its own original child. Copying a **child** gives a standalone problem; the original set is not changed. [code] |
 
 The original is never written to by a copy.
@@ -106,84 +104,78 @@ The original is never written to by a copy.
 
 - Computed on read and never stored (O-2). Shown only to the copy's author, and on a set only on the set, never on its children.
 - `true` when `original.version > copy.original_problem_version` **and** `original.version` ≠ `copy.dismissed_update_version`.
-- Because a child edit raises the set's `version`, someone who copied a whole set sees the update when any child of the original changes. Structure changes will also do this once Q-004 is implemented.
-- Editing the copy itself never makes it `true`. A 202 edit of the original does not count either.
+- Because a child edit raises the set's `version`, someone who copied a whole set sees the update when any child of the original changes. So do changes of the set's parts.
+- Editing the copy itself never makes it `true`.
 - `listProblems?scope=mine&updateAvailable=true` lists your copies with an update; with `limit=1`, `meta.total` is the badge count. Combined with `scope=public` → 400.
 - `listProblems?ids=…` (batch read, max 100) is also spec-only.
 
 ### 4.3 Take over / dismiss [spec, not in code]
 
-- **take-over-update** (needs the copy's `lockVersion`): replaces the copy's content with the original's current content and sets `original_problem_version` = original `version`. On a set, the children are replaced with fresh copies of the original's children. Tags, chapters and source stay unchanged. Any edits the holder made to the copy are overwritten. On a published copy owned by a non-trusted author → 202. A set child → 409 `IS_SET_CHILD`; nothing new → 409 `NO_UPDATE_AVAILABLE`.
+- **take-over-update** (needs the copy's `lockVersion`): replaces the copy's content with the original's current content and sets `original_problem_version` = original `version`. On a set, the children are replaced with fresh copies of the original's children. Tags, chapters and source stay unchanged. Any edits the holder made to the copy are overwritten. A set child → 409 `IS_SET_CHILD`; nothing new → 409 `NO_UPDATE_AVAILABLE`.
 - **dismiss-update**: sets `dismissed_update_version` = original `version`. The notice comes back when the original's version goes up again. Nothing else changes.
 
-## 5. Status lifecycle
+## 5. Publishing
 
-> Since spec 4.0.0/4.5.0 publishing makes a separate public copy, and a verified teacher's publish waits for an admin.
-> See D-64..D-67 in `DECISIONS-11-1.md`; where the rest of this section differs, those decisions are right.
+Your problem and its public version are two rows. [code, D-25, D-54]
 
-Public copy: `PUBLISHED ⇄ WITHDRAWN` (author or admin "remove"), `BLOCKED` (admin). The working row stays `PRIVATE`. [code]
+| | Working row | Public copy |
+|---|---|---|
+| Who sees it | the author, and teachers it is shared with | every teacher |
+| Status | always `PRIVATE` | `PUBLISHED`, `WITHDRAWN` or `BLOCKED` |
+| Who changes it | the author, freely and at once | only publishing again, withdrawing, or an admin |
 
-### 5.1 Publish (`POST /problems/{id}/publish`)
+Editing never waits for review and never changes what is public. Only publishing does.
 
-- Only on a standalone problem or a set parent; a set child → 409 `SET_CHILD_NOT_PUBLISHABLE`. A set is published as one unit: the parent and every child get the same status. [code]
-- Admin or trusted teacher → `PUBLISHED`; verified teacher → 202 and a publish request; registered teacher → 403 `TRUST_TOO_LOW`. [code]
-- Licence: every row in the unit whose licence forbids publication → 409 `LICENSE_REQUIRED` (names the child). Rows without a licence need `licenseId` in the body, and only those rows get it. A licence, once set, is never changed. [code]
-- Already `PUBLISHED`/`REVIEWING` → 200 and nothing changes. `BLOCKED` → 403. `WITHDRAWN` and `PRIVATE` can be published. [code]
-- No counter changes. The rows are written one by one, not in one transaction. [code]
-- Review: `publish_request` rows, approved or rejected under `/admin/publish-requests`. [code, D-64]
+### 5.1 Publish
 
-### 5.2 Editing published content (the 202 path)
+- Who: trusted teachers and admins publish at once (200). A verified teacher's publish waits for an admin (202). A registered teacher gets 403 `TRUST_TOO_LOW`. [code, D-64]
+- The first publish makes the public copy; later ones update the same copy. Everything is checked first and written in one transaction. [code]
+- A set is published with its parts, a problem with its attached images, a worksheet with its problems. A part can't be published alone (409 `SET_CHILD_NOT_PUBLISHABLE`). [code, D-56]
+- Every problem needs a licence that allows publication. `licenseId` in the request fills in the missing ones; a licence is never changed once set. Otherwise 409 `LICENSE_REQUIRED`. [code]
+- If anything in it was blocked by an admin → 403. [code]
+- Every publish that changes a public problem stores a `problem_revision`. [code, D-37]
 
-> **Replaced by D-25** (working row and public copy), rewrite pending. Until D-25 is built the 202 path stays as described here (D-50). Read D-25–D-39 and D-46 in `DECISIONS-11-1.md` for the target model.
+### 5.2 Review
 
-- A PATCH or set operation on a `PUBLISHED` problem, or on a child of a `PUBLISHED` set, by a non-trusted, non-admin author → **202 with the unchanged problem, and nothing is stored**. [code]
-- Intended: store a `problem_revision` (status `REVIEWING`, content as JSON) and apply it on approval. Trusted and admin changes would write an `auto_approved` revision (O-5, D-07; two CHECK constraints already exist). [decided, schema]
-- A `REVIEWING` problem is **not** on the 202 path: its author can still edit it directly (200). [code]
-- **An applied edit to a `REVIEWING` problem sends it back to `PRIVATE`**; the author publishes again. There is no draft history, so there is no older version to keep under review. [decided D-17] On a set, editing any child sends the **whole set** back to PRIVATE [D-22], and the pending revision becomes **WITHDRAWN** (a new `revision_status`) [D-21].
-- **Reorder and add on a published set** by a non-trusted author go to review (202 + pending revision); only pure removals skip review. [decided D-23]
-- **Every PATCH of published content goes to review**, including one that only deletes text, because deleting words can change the meaning. [decided D-19]
+- A waiting publish is a `publish_request`. If the author changes the content while it waits, it can't be approved (409 `REQUEST_OUTDATED`) and must be submitted again. Publishing again replaces the waiting request. [code, D-64]
+- Admins see the content only while the request waits. Afterwards it is private again. [code]
 
-### 5.3 History of published content
+### 5.3 Taking content down
 
-- `problem_revision` rows are the history of what was public and are never deleted. Publishing writes a revision with the content; every later change to published content writes one (pending → approved/rejected, or `auto_approved` for trusted/admin). Private drafts keep no history: an edit overwrites. [decided D-18, O-5, D-07]
+- **Withdraw** (author): the public copy is `WITHDRAWN`. Never needs review; publishing again brings it back. [code, D-62]
+- **Remove** (admin): `WITHDRAWN`, and also taken off public worksheets (an image: off public problems). The author may publish again. [code, D-65]
+- **Block** (admin): `BLOCKED`. The author can't publish it until an admin unblocks it. [code, D-65]
+- **Ban a user** (admin): everything of theirs is hidden from others until the ban ends. [code, D-66]
+- Copies other teachers already made stay in all four cases.
 
-### 5.4 Notifications
+### 5.4 Who can see and change a problem
 
-- Copy holders: only through `updateAvailable`, nothing stored (O-2). Worksheet owners whose worksheet uses a removed or changed problem: a stored `WORKSHEET_ITEM_REMOVED` notification. The author: moderation results. [decided D-20, direction only; the scope is open]
-
-### 5.5 Visibility and ownership
-
-- Others see a problem only when it is `PUBLISHED`; the author sees all of their own. [code]
-- Author-only fields: `status`, `version`, `lockVersion`, `originalId` (and `updateAvailable` [spec]). [code]
-- A non-author gets 404 on a private problem (its existence stays hidden) and 403 on a published one when trying to change it. [code]
-- `content_source.citation_audience` (`TEACHER_ONLY`) only matters for anonymous share links (Phase C). [schema]
+- See: the author, everyone if it is `PUBLISHED`, and teachers it (or its set) is shared with. Admins also see withdrawn and blocked public copies, but not private work. [code]
+- Change: only the author, and only the working row. Others get 404 on what they can't see and 403 on what they can. [code]
+- Only the author sees `status`, `version`, `lockVersion` and `originalId`. [code]
 
 ## 6. Operations that write to more than one row
 
-This is the cross-problem effect table. "Set" means the parent of the row in the request.
+All of these work on working rows. "Set" = the parent of the row in the request. [code unless marked]
 
-> The rows that mention 202 or review describe today's code; under D-25 every one of these operations works on the working row (rewrite pending). 
+| Operation | Other rows written |
+|---|---|
+| **Edit a part** | set: `version +1` (not its lock) |
+| **Add a part** (`problemId`) | the problem itself moves into the set, no copy; all parts renumbered; set: `lock_version +1`, `version +1` |
+| **Add a part** (`copyFromId`) | a new copy, then the same; the original is not touched |
+| **Reorder parts** | all parts renumbered; set: `lock_version +1`, `version +1` |
+| **Remove a part** | it becomes a standalone problem; set: `lock_version +1`, `version +1` |
+| **Dissolve a set** | the parent is soft-deleted, every part becomes a standalone problem |
+| **Delete a set** | every part is soft-deleted too; its public copy and the copy's parts → `WITHDRAWN` |
+| **Copy a set** | a new parent and a new row per part |
+| **Take over an update** [spec] | the old parts are replaced by fresh copies of the original's parts |
 
-| Operation | Row in the request | Other rows written |
-|---|---|---|
-| **PATCH child** (applied) | content, `lock_version +1`, `version +1` | **set: `version +1`** (not its lock) |
-| **PATCH child** (202) | — | — |
-| **addSetChild, move** (`problemId`) | — | the moved problem: gets `parent_id`, the set's status, and the set's licence if it had none and the set is published (lock and version unchanged); **all children renumbered**; **set: `lock_version +1`, `version +1`** [code, Q-004] |
-| **addSetChild, copy** (`copyFromId`) | — | a new copy row (section 4.1), then the same as a move; the source problem is not touched |
-| **reorderSetChild** | — | all children renumbered (only `position`, their `updated_at` stays); set: `lock_version +1`, `version +1` [code, Q-004] |
-| **removeSetChild** | — | the child: `problem_part` row deleted, status → `PRIVATE` (even if the set was published); set: `lock_version +1`, `version +1` [code, Q-004] (so set copy holders can take over or keep their copy); the remaining children are renumbered. **Applied directly for every author, never 202**, because it brings no new content [decided D-19; today non-trusted authors get 202] |
-| **dissolve** | set: soft-deleted | every child: `problem_part` deleted, status → `PRIVATE`, now standalone |
-| **delete** | soft-deleted | **every child soft-deleted too**; `problem_part` rows stay |
-| **copy** (set) | — | a new parent and one new row per child; the original is untouched |
-| **publish** (set) | status (+ licence) | **every child**: the same status, and the licence if it had none |
-| **take-over** (set) [spec] | content, `original_problem_version` | the old child copies are replaced by fresh copies of the original's children |
-
-What is **never** written across rows: a copy never changes its original, an original never changes its copies (`updateAvailable` is computed on read), and a child's lock never changes because of the set.
+A copy never changes its original, and an original never changes its copies.
 
 ## 7. Order of children
 
 - `problem_part.position` is a string key `a0000`, `a0001`, … (base 36), unique per set. [code]
-- Every structure change **renumbers all children** in the same transaction as the lock check (two passes through `~<id>` placeholders to avoid the unique constraint), removal included. [code]
+- Every structure change **renumbers all children** in the same transaction as the lock check (two passes through `~<id>` placeholders to avoid the unique constraint). Removing a part leaves a gap, which is harmless. [code]
 - `afterId`: missing = at the end (add only), `null` = first, a child id = right after it. [code; DOMAIN-REVIEW]
 - Later: real fractional indexing, i.e. insert between neighbours without renumbering. [Phase B TODO]
 
@@ -191,21 +183,35 @@ What is **never** written across rows: a copy never changes its original, an ori
 
 - Soft delete only (`deleted_at`). Deleted rows are filtered out of every read. [code]
 - A set child cannot be deleted directly (`IS_SET_CHILD`): remove it from the set first. [code]
-- Deleting a **published** problem is allowed and has no review step. [code]
+- Deleting a problem that has a public copy needs no review: the public copy becomes `WITHDRAWN`. [code, D-46]
 - Copies of a deleted problem keep `original_problem_id` in the DB for audit, and the copy stands alone: no update offers, and the holder sees a flag (computed on read) that the original is no longer available. The citation stays. [decided D-36, which changes D-24]
-- Under D-25, pulling or deleting never removes the public copy: it gets the status `WITHDRAWN` and keeps its link to the working row, its version and its revisions, so copies keep their `original_problem_id` and see updates again after a re-publication. [decided D-46]
+- Pulling or deleting never removes the public copy: it gets the status `WITHDRAWN` and keeps its link to the working row, its version and its revisions, so copies keep their `original_problem_id` and see updates again after a re-publication. [decided D-46]
 
-## 9. Worksheets (private, before D-25)
+## 9. Worksheets
 
-A worksheet is the author's ordered list of problems to print or hand out. Until D-25 is built it is private: only the author sees it (others get 404) and only the author edits it. [decided D-40]
+A worksheet is the author's ordered list of problems to print or hand out. Only the author edits it. It is private until it is published or shared.
 
 | Topic | Rule |
 |---|---|
-| Columns in the API | `name`, `difficulty`, `language`, tags and chapters; `status`, `version` and `lockVersion` for the author. `license_id` and `citation_display` are not exposed yet. [decided D-40] |
-| Items | `worksheet_problem` (`worksheet_id`, `problem_id`, `position`); a problem can be in a worksheet once. An item is a standalone problem or a set parent (with its children). [schema] |
-| Adding | One `problemId`. Your own top-level problem goes in as a live reference: the same row, so later edits show up in the worksheet. Someone else's visible problem is copied first, and the copy (yours, PRIVATE) goes in. Your own set child → 409 `IS_SET_CHILD`; already in the worksheet → 409 `ALREADY_IN_WORKSHEET`. [decided D-41, D-27, D-32] |
-| Removing | Only unlinks; the problem stays in your collection. [decided D-42] |
-| Order | `position` keys like set children; `afterId`: missing = end, `null` = first, an item id = after it. [decided D-44] |
-| Counters | `lock_version` (new column) is checked and raised atomically by PATCH and every item operation. `version` goes up on name, difficulty or language changes and on any item change, not on tags or chapters alone. [decided D-43] |
-| Deleted problems | Skipped on read; `worksheet_problem` rows stay until D-39 is built. [decided D-45] |
-| An own problem in several worksheets | Allowed: every worksheet references the same row. [decided D-32] |
+| Items | Standalone problems and sets, each at most once. A part of a set can't be added alone (409 `IS_SET_CHILD`). [code] |
+| Adding your own problem | A live reference: later edits show up in every worksheet that uses it. [code, D-32, D-41] |
+| Adding someone else's problem | It is copied into your library first, and the copy goes in. [code, D-27] |
+| Removing | Only unlinks; the problem stays in your library. [code, D-42] |
+| Counters | `lock_version` and `version` go up with every item change. Editing raises `version` only when the name, difficulty or language changes. [code, D-43] |
+| Publishing | Makes a public copy, as in section 5, and publishes your problems in it. Withdrawing the worksheet leaves those problems published. [code, D-56, D-62] |
+| Copying | A new private worksheet. Your own working problems are reused, all others are copied. Deleted problems and those hidden by an admin are left out. [code] |
+| Deleted problems | Skipped on read; the link goes away with the next item change. [code, D-45] |
+
+## 10. Images (assets)
+
+- An `asset` is a row in the uploader's library that points to a stored file. PNG, JPEG, WebP or GIF; hidden data such as the GPS location is removed on upload. [code, D-52]
+- It is shown with a problem through an `attachment` row (place, size, order). Only images from your own library can be attached. [code]
+- Publishing a problem publishes its attached images. Copies and public copies share the same stored file, so a file may only be deleted when no asset uses it. [code, D-58]
+- The editor also writes images into the text as `![...](img:<id>)`. **The backend doesn't read these**, so such an image isn't published with the problem, and others can't load it. [open]
+- Not built: images on worksheets, cleaning up unused files.
+
+## 11. Sharing
+
+- **Teacher share**: named teachers can see a private problem, worksheet or image, and copy it. They can't edit it. [code]
+- **Student link**: anyone with the code opens a worksheet without an account and without results. It can expire or be revoked (410). [code]
+- Both show the working row as it is now, not the public copy. [code]
