@@ -350,19 +350,25 @@ export class ProblemsService {
   }
 
   /**
-   * Details of the live problems among `ids`, by id; deleted or unknown ids are simply missing.
+   * The problems among `ids` that `user` sees as items of a worksheet, by id; deleted or unknown ids are missing.
    * No visibility check: the worksheet decides who may see its items. Only what moderation hides is left out:
    * someone else's problem that is BLOCKED or whose author is banned, for everyone but admins.
+   */
+  async itemRowsFor(user: CurrentUserData, ids: number[]): Promise<Map<number, ProblemRow>> {
+    const rows = await this.rowsByIds(ids);
+    for (const row of rows.values()) {
+      if (row.authorId !== user.id && user.role !== 'ADMIN' && (await this.isModerated(row))) rows.delete(row.id);
+    }
+    return rows;
+  }
+
+  /**
+   * Details of itemRowsFor(user, ids), by id.
    * TODO (D-28): when worksheets can be published, decide what others see of the author's private items.
    */
   async detailsByIds(user: CurrentUserData, ids: number[]): Promise<Map<number, ProblemDetail>> {
     const out = new Map<number, ProblemDetail>();
-    for (const id of ids) {
-      const row = await this.repo.findById(id);
-      if (!row) continue;
-      if (row.authorId !== user.id && user.role !== 'ADMIN' && (await this.isModerated(row))) continue;
-      out.set(id, await this.detail(row, user));
-    }
+    for (const [id, row] of await this.itemRowsFor(user, ids)) out.set(id, await this.detail(row, user));
     return out;
   }
 

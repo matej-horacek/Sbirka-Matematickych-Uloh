@@ -37,28 +37,30 @@ export class ReviewService {
 
   /**
    * The request with the content as its author sees it now. `outdated`: the author changed it after submitting (or
-   * it can't be published any more), so it can only be rejected or submitted again.
+   * it can't be published any more), so it can only be rejected or submitted again. Once the request is decided or
+   * taken back there is no content: the working row is the author's private work again.
    */
   async get(id: number): Promise<PublishRequestDetail> {
     const row = await this.requests.find(id);
     const author = await this.author(row);
-    const content = await orMissing(() => this.content(row, author));
-    const prepared =
-      row.status === 'PENDING'
-        ? await orMissing(() => this.publication.prepare(author, row.targetType, row.targetId, this.body(row)))
-        : undefined;
+    const pending = row.status === 'PENDING';
+    const content = pending ? await orMissing(() => this.content(row, author)) : undefined;
+    const prepared = pending
+      ? await orMissing(() => this.publication.prepare(author, row.targetType, row.targetId, this.body(row)))
+      : undefined;
     return {
       ...(await this.item(row)),
-      outdated: row.status === 'PENDING' && prepared?.fingerprint !== row.fingerprint,
+      outdated: pending && prepared?.fingerprint !== row.fingerprint,
       problem: content?.problem ?? null,
       worksheet: content?.worksheet ?? null,
       asset: content?.asset ?? null,
     };
   }
 
-  /** An image that the requested content shows (or is). The working images themselves stay private. */
+  /** An image that the requested content shows (or is), while the request waits. The working images themselves stay private. */
   async image(id: number, assetId: number, ifNoneMatch: string | undefined): Promise<AssetContent> {
     const row = await this.requests.find(id);
+    if (row.status !== 'PENDING') throw ApiError.notFound();
     const shown =
       row.targetType === 'ASSET'
         ? row.targetId === assetId

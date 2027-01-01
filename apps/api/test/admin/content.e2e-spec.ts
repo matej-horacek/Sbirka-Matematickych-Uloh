@@ -84,6 +84,16 @@ describe('admin content moderation', () => {
     expect(await items()).toHaveLength(1);
   });
 
+  it('copying a public worksheet leaves out its blocked problem', async () => {
+    const { publicId, problemPublicId } = await publishedWorksheet();
+    await admin().post(`/admin/content/problems/${problemPublicId}/block`, reason).expect(200);
+    const before = await ctx().store.countRecords('problems');
+    expect((await petr().post(`/worksheets/${publicId}/copy`).expect(201)).body.items).toEqual([]);
+    expect(await ctx().store.countRecords('problems')).toBe(before);
+    await admin().post(`/admin/content/problems/${problemPublicId}/unblock`).expect(200);
+    expect((await petr().post(`/worksheets/${publicId}/copy`).expect(201)).body.items).toHaveLength(1);
+  });
+
   it('remove: hidden and off public worksheets; the author keeps it and may publish it again', async () => {
     const { store } = ctx();
     const { publicId, problemPublicId } = await publishedWorksheet();

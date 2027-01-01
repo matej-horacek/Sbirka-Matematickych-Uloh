@@ -99,6 +99,7 @@ export class WorksheetsService {
    * POST /worksheets/{id}/copy. Anyone who can see the worksheet gets their own new worksheet, built from problems
    * in their library: their own working problems are referenced as they are; every other problem (someone else's,
    * or a public copy) is copied first (a set with its parts), as addItem does (D-27). Same order as the original.
+   * Problems that moderation hides from the caller are left out, as in the worksheet they see (D-65, D-66).
    * The copy is PRIVATE, has no licence until it is published (D-59), and links to the original and its version.
    * Tags and chapters: only global ones, unless the caller owns the original. All in one transaction.
    */
@@ -106,12 +107,13 @@ export class WorksheetsService {
     const original = await this.findVisible(user, id);
     const callerOwns = original.authorId === user.id;
     const itemIds = await this.liveItemIds(original.id);
-    const problems = await this.problems.rowsByIds(itemIds);
+    const problems = await this.problems.itemRowsFor(user, itemIds);
 
     const row = await this.tx.run(async () => {
       const items: number[] = [];
       for (const problemId of itemIds) {
-        const problem = problems.get(problemId)!;
+        const problem = problems.get(problemId);
+        if (!problem) continue;
         const reuse = problem.authorId === user.id && isWorkingRow(problem);
         items.push(reuse ? problem.id : await this.problems.copyForWorksheet(user, problem));
       }

@@ -153,6 +153,19 @@ describe('publish requests', () => {
     expectError(await admin().post(`/admin/publish-requests/${request.id}/approve`), 409, 'REQUEST_RESOLVED');
   });
 
+  it('no longer waiting → the admin does not see the content, which is private again', async () => {
+    const takenBack = await submitted();
+    await eva().post(`/publish-requests/${takenBack.request.id}/withdraw`).expect(204);
+    const rejected = await submitted();
+    await admin().post(`/admin/publish-requests/${rejected.request.id}/reject`, { reason: 'x' }).expect(200);
+    const approved = await submitted();
+    await admin().post(`/admin/publish-requests/${approved.request.id}/approve`).expect(200);
+    for (const { request } of [takenBack, rejected, approved]) {
+      const detail = (await admin().get(`/admin/publish-requests/${request.id}`).expect(200)).body;
+      expect(detail).toMatchObject({ targetName: request.targetName, outdated: false, problem: null });
+    }
+  });
+
   it('a worksheet: approved together with its problems', async () => {
     const p = await createProblem(ctx().api, 'eva');
     const ws = (await eva().post('/worksheets', { name: 'K posouzení' }).expect(201)).body;
@@ -188,6 +201,7 @@ describe('publish requests', () => {
     await content(request.id, encodeId(9999)).expect(404);
     await ctx().api.raw().get(`${API_PREFIX}/assets/${img.id}/content`).set(authHeaders('admin')).expect(404);
     await approveAll(ctx().api);
+    await content(request.id, img.id).expect(404);
     expect((await eva().get(`/assets/${img.id}`).expect(200)).body.publication.status).toBe('PUBLISHED');
   });
 });

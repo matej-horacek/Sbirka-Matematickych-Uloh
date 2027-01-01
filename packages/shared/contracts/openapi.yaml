@@ -1448,7 +1448,8 @@ paths:
         - every other problem (someone else's, or a public copy) is copied first, the same way as
           POST /problems/{id}/copy (a set with all its parts), and the copy goes in.
         The new worksheet has no licence until you publish it. Tags and chapters: only global ones are
-        copied, unless you own the original. Deleted problems are left out. All or nothing.
+        copied, unless you own the original. Deleted problems and those hidden by moderation are left out.
+        All or nothing.
         Codes: 404 NOT_FOUND.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -2811,7 +2812,8 @@ paths:
         - Admin
       description: |
         The content is the author's working item as it is now: one of `problem`, `worksheet`, `asset`, the others
-        are null (all null when the author deleted it). `outdated` = it changed after it was submitted, so it can't be
+        are null (all null when the author deleted it, or when the request is no longer PENDING: the item is then
+        the author's private work again). `outdated` = it changed after it was submitted, so it can't be
         approved. Load its images from /admin/publish-requests/{id}/assets/{assetId}/content.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -2835,7 +2837,7 @@ paths:
       tags:
         - Admin
       description: |
-        The raw bytes of an image the requested content shows. Any other image is 404.
+        The raw bytes of an image the requested content shows, while the request is PENDING. Anything else is 404.
       parameters:
         - $ref: '#/components/parameters/Id'
         - name: assetId
