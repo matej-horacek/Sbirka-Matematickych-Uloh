@@ -89,6 +89,7 @@ export class TeacherSharesService {
     const { rows, total } = await this.repo.findMany(
       {
         recipientId: user.id,
+        activeOwnersOnly: true,
         ownerId,
         targetType: q.targetType,
         sharedFrom: q.sharedFrom === undefined ? undefined : new Date(q.sharedFrom),

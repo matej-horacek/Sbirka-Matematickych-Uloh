@@ -118,16 +118,19 @@ The original is never written to by a copy.
 
 ## 5. Status lifecycle
 
-`PRIVATE → (REVIEWING) → PUBLISHED`; `WITHDRAWN` and `BLOCKED` exist in the enum, but no endpoint sets them yet. [schema]
+> Since spec 4.0.0/4.5.0 publishing makes a separate public copy, and a verified teacher's publish waits for an admin.
+> See D-64..D-67 in `DECISIONS-11-1.md`; where the rest of this section differs, those decisions are right.
+
+Public copy: `PUBLISHED ⇄ WITHDRAWN` (author or admin "remove"), `BLOCKED` (admin). The working row stays `PRIVATE`. [code]
 
 ### 5.1 Publish (`POST /problems/{id}/publish`)
 
 - Only on a standalone problem or a set parent; a set child → 409 `SET_CHILD_NOT_PUBLISHABLE`. A set is published as one unit: the parent and every child get the same status. [code]
-- Admin or trusted teacher → `PUBLISHED`; verified teacher → `REVIEWING`; registered teacher → 403 `TRUST_TOO_LOW`. [code]
+- Admin or trusted teacher → `PUBLISHED`; verified teacher → 202 and a publish request; registered teacher → 403 `TRUST_TOO_LOW`. [code]
 - Licence: every row in the unit whose licence forbids publication → 409 `LICENSE_REQUIRED` (names the child). Rows without a licence need `licenseId` in the body, and only those rows get it. A licence, once set, is never changed. [code]
 - Already `PUBLISHED`/`REVIEWING` → 200 and nothing changes. `BLOCKED` → 403. `WITHDRAWN` and `PRIVATE` can be published. [code]
 - No counter changes. The rows are written one by one, not in one transaction. [code]
-- Nothing reviews a `REVIEWING` problem yet: there is no approve/reject endpoint. [schema: `problem_revision`, `moderation_log`]
+- Review: `publish_request` rows, approved or rejected under `/admin/publish-requests`. [code, D-64]
 
 ### 5.2 Editing published content (the 202 path)
 

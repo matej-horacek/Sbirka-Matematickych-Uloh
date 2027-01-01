@@ -101,6 +101,23 @@ Table moderation_log {
   Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
 }
 
+Table publish_request {
+  id Int [pk, increment]
+  requester_id Int [not null]
+  target_type publish_target_type [not null]
+  target_id Int [not null, note: 'The working row (problem, worksheet or asset, by target_type).']
+  target_name String [not null, note: 'The name when it was submitted, so the list needs no join and survives a deleted target.']
+  license_id Int [note: 'The licence chosen in the publish request, applied on approval.']
+  fingerprint String [not null, note: 'SHA-256 of everything the publish would make public. Approval needs the same one.']
+  status publish_request_status [not null, default: 'PENDING']
+  reason String
+  resolved_by Int
+  created_at DateTime [default: `now()`, not null]
+  resolved_at DateTime
+
+  Note: 'This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.'
+}
+
 Table notification {
   id Int [pk, increment]
   recipient_id Int [not null]
@@ -404,6 +421,7 @@ Enum audit_target_type {
   REPORT
   LICENSE
   LANGUAGE
+  ASSET
 }
 
 Enum citation_audience {
@@ -447,6 +465,19 @@ Enum notification_type {
   WORKSHEET_ITEM_REMOVED
   ACCOUNT_VERIFIED
   ROLE_CHANGED
+}
+
+Enum publish_request_status {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+Enum publish_target_type {
+  PROBLEM
+  WORKSHEET
+  ASSET
 }
 
 Enum publish_status {
@@ -526,6 +557,12 @@ Ref: chapter.parent_id - chapter.id [delete: No Action]
 Ref: content_source.license_id > license.id [delete: No Action]
 
 Ref: moderation_log.actor_id > user.id [delete: No Action]
+
+Ref: publish_request.requester_id > user.id [delete: No Action]
+
+Ref: publish_request.resolved_by > user.id [delete: No Action]
+
+Ref: publish_request.license_id > license.id [delete: No Action]
 
 Ref: notification.moderation_log_id > moderation_log.id [delete: No Action]
 

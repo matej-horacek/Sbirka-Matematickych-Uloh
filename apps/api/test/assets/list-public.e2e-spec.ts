@@ -5,6 +5,7 @@ import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
 import { authHeaders, type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
+import { publish } from '../support/factory.js';
 import { seed } from '../support/seed.js';
 
 // listAssets with scope — GET /assets?scope=mine|public (spec 4.2.0), every response checked against openapi.yaml.
@@ -34,9 +35,8 @@ describe('listAssets GET /assets?scope=', () => {
     return res.body.id;
   }
   /** Publishes the working image; returns its public copy's id. */
-  async function publish(who: Login, id: string): Promise<string> {
-    const res = await ctx().api.as(who).post(`/assets/${id}/publish`, { licenseId: seed.licenses.cc0 }).expect(200);
-    return res.body.publication.publicId;
+  async function publishImage(who: 'jan' | 'eva', id: string): Promise<string> {
+    return (await publish(ctx().api, who, `/assets/${id}`, { licenseId: seed.licenses.cc0 })).publication.publicId;
   }
 
   // Jan: "Trojúhelník" (published) and "Náčrt" (private). Eva: "Kružnice" (published, the newest public copy).
@@ -49,8 +49,8 @@ describe('listAssets GET /assets?scope=', () => {
     process.env.STORAGE_ROOT = storageRoot;
     jansTriangle = await upload('jan', 'Trojúhelník');
     jansSketch = await upload('jan', 'Náčrt');
-    jansPublic = await publish('jan', jansTriangle);
-    evasPublic = await publish('eva', await upload('eva', 'Kružnice'));
+    jansPublic = await publishImage('jan', jansTriangle);
+    evasPublic = await publishImage('eva', await upload('eva', 'Kružnice'));
   });
   afterAll(async () => {
     delete process.env.STORAGE_ROOT;
@@ -86,7 +86,7 @@ describe('listAssets GET /assets?scope=', () => {
 
   it('a withdrawn image leaves the public library', async () => {
     const eva = await upload('eva', 'Stažený');
-    const evaPublic = await publish('eva', eva);
+    const evaPublic = await publishImage('eva', eva);
     await ctx().api.as('eva').post(`/assets/${eva}/withdraw`).expect(200);
     const res = await ctx().api.as('petr').get('/assets?scope=public').expect(200);
     expect(ids(res.body)).not.toContain(evaPublic);

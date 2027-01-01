@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PUBLIC_STATUSES } from '../../publication-links/domain/working-row.js';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { positionAt } from '../../../common/utils/position.js';
 import { PrismaService } from '../../../database/prisma.service.js';
@@ -183,6 +184,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
       deleted_at: null,
       problem_part_problem_part_child_idToproblem: { is: null },
       ...(filter.authorId !== undefined && { author_id: filter.authorId }),
+      ...(filter.activeAuthorsOnly && { user: { status: 'ACTIVE' } }),
       ...(filter.publishStatus !== undefined && { publish_status: filter.publishStatus }),
       ...(filter.publishStatuses !== undefined && { publish_status: { in: [...filter.publishStatuses] } }),
       ...(filter.tagIds?.length && { problem_tag: { some: { tag_id: { in: filter.tagIds } } } }),
@@ -439,6 +441,12 @@ export class PrismaProblemsRepository implements ProblemsRepository {
     });
   }
 
+  async detachFromPublicCopies(assetId: number): Promise<void> {
+    await this.prisma.db.attachment.deleteMany({
+      where: { asset_id: assetId, problem: { publish_status: { in: [...PUBLIC_STATUSES] } } },
+    });
+  }
+
   async insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow> {
     const row = await this.prisma.db.problem_revision.create({
       data: {
@@ -447,6 +455,8 @@ export class PrismaProblemsRepository implements ProblemsRepository {
         content_schema_version: data.contentSchemaVersion,
         status: data.status,
         auto_approved: data.autoApproved,
+        reviewed_by: data.reviewedBy,
+        reviewed_at: data.reviewedBy === null ? null : new Date(),
         minor: data.minor,
       },
     });
@@ -457,6 +467,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
       contentSchemaVersion: row.content_schema_version,
       status: row.status,
       autoApproved: row.auto_approved,
+      reviewedBy: row.reviewed_by,
       minor: row.minor,
       createdAt: row.created_at,
     };

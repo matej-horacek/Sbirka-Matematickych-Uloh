@@ -2,8 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { seed } from './mock-seed.js';
 import {
   asset_status,
+  audit_target_type,
   attachment_placement,
   attachment_size,
+  moderation_action,
   worksheet_citation_display,
 } from '../generated/prisma/enums.js';
 
@@ -182,8 +184,8 @@ export interface AttachmentRow {
 }
 
 /**
- * problem_revision: the history of a problem's public copy. While publishing is immediate (D-60) every publish
- * that changes the public copy writes one APPROVED, auto-approved revision with a snapshot of the content (D-37).
+ * problem_revision: the history of a problem's public copy. Every publish that changes the public copy writes one
+ * APPROVED revision with a snapshot of the content (D-37): auto-approved, or approved by an admin (D-64).
  */
 export interface ProblemRevisionRow {
   id: number;
@@ -192,7 +194,39 @@ export interface ProblemRevisionRow {
   contentSchemaVersion: number;
   status: 'REVIEWING' | 'APPROVED' | 'REJECTED';
   autoApproved: boolean;
+  /** The admin who approved it; null when auto-approved (a CHECK in the DB). */
+  reviewedBy: number | null;
   minor: boolean;
+  createdAt: Date;
+}
+
+/** publish_request: a publish that waits for an admin (D-64). `targetId` is the working row. */
+export interface PublishRequestRow {
+  id: number;
+  requesterId: number;
+  targetType: 'PROBLEM' | 'WORKSHEET' | 'ASSET';
+  targetId: number;
+  targetName: string;
+  licenseId: number | null;
+  fingerprint: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+  reason: string | null;
+  resolvedBy: number | null;
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
+/** moderation_log: what an admin did, to what and why. Rows are only ever added. */
+export interface ModerationLogRow {
+  id: number;
+  actorId: number;
+  /** The role at that time. */
+  actorRole: UserRole;
+  action: moderation_action;
+  targetType: audit_target_type;
+  targetId: number;
+  reason: string | null;
+  snapshot: unknown;
   createdAt: Date;
 }
 
@@ -246,6 +280,8 @@ export class MockDatabase {
   teacherShares: TeacherShareRow[] = [];
   shareRecipients: ShareRecipientRow[] = [];
   problemRevisions: ProblemRevisionRow[] = [];
+  publishRequests: PublishRequestRow[] = [];
+  moderationLog: ModerationLogRow[] = [];
   private nextProblemId = 1;
   private nextWorksheetId = 1;
   private nextUserId = 1;
@@ -254,6 +290,8 @@ export class MockDatabase {
   private nextShareLinkId = 1;
   private nextTeacherShareId = 1;
   private nextProblemRevisionId = 1;
+  private nextPublishRequestId = 1;
+  private nextModerationLogId = 1;
 
   constructor() {
     const data = seed();
@@ -282,6 +320,10 @@ export class MockDatabase {
     row.tagIds = [...row.tagIds].sort(byName(this.tags));
     row.chapterIds = [...row.chapterIds].sort(byName(this.chapters));
     return row;
+  }
+
+  isActiveUser(id: number): boolean {
+    return this.users.find((u) => u.id === id)?.status === 'ACTIVE';
   }
 
   newUserId(): number {
@@ -314,5 +356,13 @@ export class MockDatabase {
 
   newProblemRevisionId(): number {
     return this.nextProblemRevisionId++;
+  }
+
+  newPublishRequestId(): number {
+    return this.nextPublishRequestId++;
+  }
+
+  newModerationLogId(): number {
+    return this.nextModerationLogId++;
   }
 }

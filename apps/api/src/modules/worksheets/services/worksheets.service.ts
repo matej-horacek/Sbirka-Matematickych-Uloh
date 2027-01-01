@@ -59,7 +59,7 @@ export class WorksheetsService {
       {
         ...(q.scope === 'mine'
           ? { authorId: user.id, publishStatuses: WORKING_STATUSES }
-          : { publishStatus: 'PUBLISHED' as const }),
+          : { publishStatus: 'PUBLISHED' as const, activeAuthorsOnly: true }),
         tagIds,
         chapterIds: chapterIds && (await this.chapters.withDescendants(chapterIds)),
         languageCode: q.language,
@@ -287,6 +287,15 @@ export class WorksheetsService {
     return this.repo.replaceItems(worksheetId, problemIds);
   }
 
+  /** Public copies, newest first (admins; `statuses` picks which). */
+  listPublicCopies(statuses: readonly PublishStatus[], page: number, limit: number) {
+    return this.repo.findMany({ publishStatuses: statuses }, page, limit);
+  }
+
+  unlinkFromPublicCopies(problemIds: number[]): Promise<void> {
+    return this.repo.unlinkFromPublicCopies(problemIds);
+  }
+
   detailFor(user: CurrentUserData, id: number): Promise<WorksheetDetail> {
     return this.get(user, id);
   }
@@ -335,11 +344,11 @@ export class WorksheetsService {
 
   /**
    * Student view (anonymous student link): the live worksheet with its live problems, without results,
-   * or undefined when the worksheet is deleted. No visibility check: the student link decides access.
+   * or undefined when the worksheet is deleted or its author is banned. No visibility check: the student link decides access.
    */
   async sharedView(id: number, contentUrl: ContentUrl): Promise<SharedWorksheet | undefined> {
     const row = await this.repo.findById(id);
-    if (!row) return undefined;
+    if (!row || (await this.users.isBanned(row.authorId))) return undefined;
     const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
     const problems = await this.problems.sharedViewsByIds(ids, contentUrl);
     const items = ids.flatMap((pid) => problems.get(pid) ?? []); // deleted problems are left out
@@ -353,16 +362,22 @@ export class WorksheetsService {
   /** Whether sharedView(id) shows this image; undefined when the worksheet is deleted. */
   async sharedViewShowsImage(id: number, assetId: number): Promise<boolean | undefined> {
     const row = await this.repo.findById(id);
-    if (!row) return undefined;
-    return this.problems.showsImage((await this.repo.findItems([row.id])).map((i) => i.problemId), assetId);
+    if (!row || (await this.users.isBanned(row.authorId))) return undefined;
+    const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
+    return this.problems.sharedViewsShowImage(ids, assetId);
   }
 
-  /** 404 when the worksheet doesn't exist (or is deleted) or the caller can't see it. */
+  /**
+   * 404 when the worksheet doesn't exist (or is deleted) or the caller can't see it. A banned author's worksheets are
+   * hidden from others (D-66). Admins see every public copy, blocked ones too.
+   */
   private async findVisible(user: CurrentUserData, id: number): Promise<WorksheetRow> {
     const row = await this.repo.findById(id);
     if (!row) throw ApiError.notFound();
+    if (user.role === 'ADMIN' && !isWorkingRow(row)) return row;
     const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, user.id));
     if (!canView(row, user.id, shared)) throw ApiError.notFound();
+    if (row.authorId !== user.id && (await this.users.isBanned(row.authorId))) throw ApiError.notFound();
     return row;
   }
 

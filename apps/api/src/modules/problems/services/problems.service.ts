@@ -78,7 +78,7 @@ export class ProblemsService {
         // D-55: mine = the caller's working rows, public = public copies that are PUBLISHED.
         ...(q.scope === 'mine'
           ? { authorId: user.id, publishStatuses: WORKING_STATUSES }
-          : { publishStatus: 'PUBLISHED' as const }),
+          : { publishStatus: 'PUBLISHED' as const, activeAuthorsOnly: true }),
         tagIds,
         chapterIds: chapterIds && (await this.chapters.withDescendants(chapterIds)),
         languageCode: q.language,
@@ -320,6 +320,15 @@ export class ProblemsService {
     return this.repo.insertRevision(data);
   }
 
+  /** Top-level public copies, newest first (admins; `statuses` picks which). */
+  listPublicCopies(statuses: readonly PublishStatus[], page: number, limit: number) {
+    return this.repo.findMany({ publishStatuses: statuses }, page, limit);
+  }
+
+  detachFromPublicCopies(assetId: number): Promise<void> {
+    return this.repo.detachFromPublicCopies(assetId);
+  }
+
   async detailFor(user: CurrentUserData, id: number): Promise<ProblemDetail> {
     return this.get(user, id);
   }
@@ -342,14 +351,17 @@ export class ProblemsService {
 
   /**
    * Details of the live problems among `ids`, by id; deleted or unknown ids are simply missing.
-   * No visibility check: the worksheet decides who may see its items.
+   * No visibility check: the worksheet decides who may see its items. Only what moderation hides is left out:
+   * someone else's problem that is BLOCKED or whose author is banned, for everyone but admins.
    * TODO (D-28): when worksheets can be published, decide what others see of the author's private items.
    */
   async detailsByIds(user: CurrentUserData, ids: number[]): Promise<Map<number, ProblemDetail>> {
     const out = new Map<number, ProblemDetail>();
     for (const id of ids) {
       const row = await this.repo.findById(id);
-      if (row) out.set(id, await this.detail(row, user));
+      if (!row) continue;
+      if (row.authorId !== user.id && user.role !== 'ADMIN' && (await this.isModerated(row))) continue;
+      out.set(id, await this.detail(row, user));
     }
     return out;
   }
@@ -362,7 +374,7 @@ export class ProblemsService {
     const rows: { row: ProblemRow; children: ProblemRow[] }[] = [];
     for (const id of ids) {
       const row = await this.repo.findById(id);
-      if (row) rows.push({ row, children: await this.repo.findChildren(row.id) });
+      if (row && !(await this.isModerated(row))) rows.push({ row, children: await this.repo.findChildren(row.id) });
     }
     const all = rows.flatMap((r) => [r.row, ...r.children]);
     const lk = {
@@ -376,6 +388,18 @@ export class ProblemsService {
   }
 
   /** Whether sharedViewsByIds(ids) shows this image, on a problem or on a part of a set. */
+  async sharedViewsShowImage(ids: number[], assetId: number): Promise<boolean> {
+    const shown: number[] = [];
+    for (const row of (await this.rowsByIds(ids)).values()) if (!(await this.isModerated(row))) shown.push(row.id);
+    return this.showsImage(shown, assetId);
+  }
+
+  /** Hidden by an admin: blocked itself (D-65), or its author is banned (D-66). */
+  private async isModerated(row: ProblemRow): Promise<boolean> {
+    return row.publishStatus === 'BLOCKED' || this.users.isBanned(row.authorId);
+  }
+
+  /** Whether one of these problems, or a part of one that is a set, has this image. */
   async showsImage(ids: number[], assetId: number): Promise<boolean> {
     return this.repo.isAttachedWithin(assetId, ids);
   }
@@ -393,12 +417,17 @@ export class ProblemsService {
     return ApiError.conflict(ErrorCode.LOCK_MISMATCH, 'Someone saved this problem in between. Reload and try again.');
   }
 
-  /** 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them). */
+  /**
+   * 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them). A banned
+   * author's problems are hidden from others (D-66). Admins see every public copy, blocked ones too.
+   */
   private async findVisible(user: CurrentUserData, id: number): Promise<ProblemRow> {
     const row = await this.repo.findById(id);
     if (!row) throw ApiError.notFound();
+    if (user.role === 'ADMIN' && !isWorkingRow(row)) return row;
     const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, row.parentId, user.id));
     if (!canView(row, user.id, shared)) throw ApiError.notFound();
+    if (row.authorId !== user.id && (await this.users.isBanned(row.authorId))) throw ApiError.notFound();
     return row;
   }
 

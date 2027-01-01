@@ -9,7 +9,7 @@ export type NewAssetCopy = Omit<AssetRow, 'id' | 'createdAt'>;
 export const ASSETS_REPOSITORY = Symbol('ASSETS_REPOSITORY');
 
 /** Which list: one user's own library, or the public library. */
-export type AssetListFilter = { uploadedBy: number } | 'public';
+export type AssetListFilter = { uploadedBy: number } | { publicCopies: readonly PublishStatus[] } | 'public';
 
 // export interface AssetFilter {
 //   authorId?: number;
@@ -34,7 +34,8 @@ export interface AssetsRepository {
   rename(id: number, userId: number, name: string): Promise<AssetRow | undefined>;
   /**
    * One page of live (not soft-deleted) assets, newest first: `{ uploadedBy }` = that user's working assets
-   * (D-55: never public copies), `'public'` = the PUBLISHED public copies of everyone.
+   * (D-55: never public copies), `'public'` = the PUBLISHED public copies of everyone who is not banned (D-66),
+   * `{ publicCopies }` = everyone's public copies with these statuses (admins).
    */
   findMany(filter: AssetListFilter, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number }>;
   /** The live asset if `userId` uploaded it, it is PUBLISHED, or it is shared with them (teacher share); otherwise undefined. */

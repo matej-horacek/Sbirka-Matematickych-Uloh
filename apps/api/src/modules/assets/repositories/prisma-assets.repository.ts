@@ -82,7 +82,9 @@ export class PrismaAssetsRepository implements AssetsRepository {
     async findMany(filter: AssetListFilter, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number; }> {
       const where: Prisma.assetWhereInput =
         filter === 'public'
-          ? { deleted_at: null, publish_status: 'PUBLISHED' }
+          ? { deleted_at: null, publish_status: 'PUBLISHED', user: { status: 'ACTIVE' } }
+          : 'publicCopies' in filter
+          ? { deleted_at: null, publish_status: { in: [...filter.publicCopies] } }
           : { uploaded_by: filter.uploadedBy, deleted_at: null, publish_status: 'PRIVATE' };
 
       const [rows, total] = await this.prisma.$transaction([

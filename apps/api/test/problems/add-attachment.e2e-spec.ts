@@ -5,7 +5,7 @@ import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
 import { authHeaders, type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
-import { buildSet, createProblem, getProblem } from '../support/factory.js';
+import { buildSet, createProblem, getProblem, publish } from '../support/factory.js';
 import { malformedIds, seed, unknownId } from '../support/seed.js';
 
 // addProblemAttachment — POST /problems/{id}/attachments
@@ -155,8 +155,8 @@ describe('addProblemAttachment POST /problems/{id}/attachments', () => {
       const { api } = ctx();
       const p = await createProblem(api, 'eva');
       const img = await upload();
-      const pub = await api.as('eva').post(`/assets/${img}/publish`, { licenseId: seed.licenses.cc0 }).expect(200);
-      const assetId = pub.body.publication.publicId;
+      const pub = await publish(api, 'eva', `/assets/${img}`, { licenseId: seed.licenses.cc0 });
+      const assetId = pub.publication.publicId;
       expectError(await attach('eva', p.id, { lockVersion: 1, assetId }), 404, 'NOT_FOUND');
     });
 

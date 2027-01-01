@@ -47,6 +47,8 @@ export async function seedDatabase(prisma: PrismaClient): Promise<void> {
     { username: 'eva', display_name: 'Eva Svobodová', role: 'VERIFIED_TEACHER', status: 'ACTIVE' },
     { username: 'petr', display_name: 'Petr Dvořák', role: 'REGISTERED_TEACHER', status: 'ACTIVE' },
     { username: 'blocked', display_name: 'Blokovaný Uživatel', role: 'REGISTERED_TEACHER', status: 'BLOCKED' },
+    { username: 'admin', display_name: 'Správce', role: 'ADMIN', status: 'ACTIVE' },
+    { username: 'superadmin', display_name: 'Hlavní správce', role: 'SUPERADMIN', status: 'ACTIVE' },
   ] as const;
   const passwordHash = await argon2.hash(SEED_PASSWORD);
   const created = [];

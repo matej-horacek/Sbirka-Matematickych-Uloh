@@ -90,6 +90,7 @@ export class PrismaTeacherSharesRepository implements TeacherSharesRepository {
     const userRef = { select: { id: true, username: true, display_name: true, email: true } };
     const share: Prisma.teacher_shareWhereInput = {
       owner_id: filter.ownerId,
+      ...(filter.activeOwnersOnly && { user: { status: 'ACTIVE' } }),
       // The item must not be soft-deleted. The relation of a missing target is null and never matches `is`.
       ...(filter.targetType
         ? {

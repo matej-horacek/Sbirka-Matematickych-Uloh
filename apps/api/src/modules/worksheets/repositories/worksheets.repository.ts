@@ -6,6 +6,8 @@ export type NewWorksheet = Omit<WorksheetRow, 'id' | 'createdAt' | 'updatedAt' |
 
 export interface WorksheetFilter {
   authorId?: number;
+  /** Leave out worksheets of banned authors (D-66). */
+  activeAuthorsOnly?: boolean;
   publishStatus?: ProblemRow['publishStatus'];
   /** Any of these statuses (D-55: "mine" lists working rows only). */
   publishStatuses?: readonly PublishStatus[];
@@ -38,4 +40,6 @@ export interface WorksheetsRepository {
    * One call, so the (worksheet, position) uniqueness never trips over a half-finished renumbering.
    */
   replaceItems(worksheetId: number, problemIds: number[]): Promise<void>;
+  /** Takes these problems off every public copy of a worksheet; each worksheet that lost one gets version + 1. */
+  unlinkFromPublicCopies(problemIds: number[]): Promise<void>;
 }

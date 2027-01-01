@@ -97,7 +97,8 @@ pnpm dev:api
 
 Přihlášení přes cookie (JWT) na přihlašovací stránce webu nebo `POST /auth/login`.
 Uživatelé ze seedu, heslo `password123`: `jan@example.test` (důvěryhodný učitel),
-`eva@example.test` (ověřený), `petr@example.test` (registrovaný). Registrace vytvoří nového.
+`eva@example.test` (ověřený), `petr@example.test` (registrovaný),
+`admin@example.test` (správce), `superadmin@example.test` (hlavní správce). Registrace vytvoří nového.
 Bez přihlášení API vrací `401` (kromě `register`, `login`, `refresh`, `logout`).
 
 API vystavuje ID jako Sqids, ne jako čísla (`/problems/1` nefunguje). Seed (a mock) mají tyto úlohy:

@@ -20,14 +20,22 @@ info:
     What you create and edit is your **working row** (problem, worksheet, image): always PRIVATE and
     only yours. Publishing makes a separate **public copy** that everyone else sees (status PUBLISHED,
     WITHDRAWN or BLOCKED). A public copy changes only by publishing again: PATCH, DELETE and the
-    set, item and attachment endpoints on it answer 403 FORBIDDEN, also for its author. Because a working
-    row is never published, the 202 (review) answers below are not returned while there is no review.
+    set, item and attachment endpoints on it answer 403 FORBIDDEN, also for its author. Only the publish
+    endpoints answer 202 (waiting for review): a working row is never public, so editing it needs no review.
 
     ## Planned endpoints
     Operations marked `x-status: planned` (and "Planned, not implemented yet" in their description)
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 4.5.0 (2027-01-01): review and administration (D-64..D-67). Publishing by a VERIFIED_TEACHER now waits
+      for an admin: POST /problems|worksheets|assets/{id}/publish answers **202** with the unchanged item, and
+      nothing public changes until the request is approved. Trusted teachers and admins still get 200 at once.
+      New GET /publish-requests and POST /publish-requests/{id}/withdraw for authors. New /admin endpoints
+      (ADMIN and SUPERADMIN only): publish requests, public content (block, unblock, remove), users (ban,
+      unban, role) and the moderation log. A banned teacher's content is hidden from everyone else.
+      New codes REQUEST_OUTDATED, REQUEST_RESOLVED, ALREADY_BLOCKED, NOT_BLOCKED.
+
     - 4.4.0 (2026-12-30): GIF images (also animated) are accepted: `mimeType` can be image/gif.
       POST /assets removes hidden data (EXIF, e.g. the GPS location) by re-encoding the image, so the stored
       file and its `sizeBytes` differ from the uploaded one. A damaged image, or one over 50 megapixels
@@ -99,7 +107,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 4.4.0
+  version: 4.5.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -129,6 +137,10 @@ tags:
     description: 'Links created by a teacher to share his work to his students'
   - name: Teacher shares
     description: Share problems, worksheets and images with named teachers, who can view and copy them.
+  - name: Publish requests
+    description: What you submitted for publishing and how the review ended.
+  - name: Admin
+    description: Review, moderation and accounts. Only ADMIN and SUPERADMIN, everyone else gets 403.
 paths:
   /problems:
     get:
@@ -784,7 +796,8 @@ paths:
 
         Publishing makes or updates the **public copy** (D-25, D-54): a separate problem that other
         teachers see, copy and put into worksheets. Your problem stays private and editable; it is
-        returned with `publication` filled in. Applied at once, there is no review yet (D-60).
+        returned with `publication` filled in. A verified teacher's publish waits for review: 202 and a
+        request (GET /publish-requests), D-64. A trusted teacher's or admin's is applied at once: 200.
         - First publish: a new public copy with its own source (D-31).
         - Again: the **same** public copy is updated. Content changed → its `version` + 1 (copy holders
           see `updateAvailable`); only tags or chapters changed → no new version; nothing changed → no-op.
@@ -907,6 +920,12 @@ paths:
                       licenseNote:
                       showInWeb: true
                       showInPdf: true
+        '202':
+          description: Waiting for review. Nothing public changed; your item as it is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1631,6 +1650,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WorksheetDetail'
+        '202':
+          description: Waiting for review. Nothing public changed; your item as it is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorksheetDetail'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2055,6 +2080,12 @@ paths:
       responses:
         '200':
           description: Published. Your image, with `publication` pointing at its public copy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '202':
+          description: Waiting for review. Nothing public changed; your item as it is.
           content:
             application/json:
               schema:
@@ -2692,6 +2723,501 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /publish-requests:
+    get:
+      summary: List your publish requests
+      operationId: listPublishRequests
+      tags:
+        - Publish requests
+      description: |
+        Who: any logged-in teacher, only their own. Newest first (status=PENDING: oldest first).
+        A rejected one has the admin's `reason`.
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/PublishRequestStatus'}
+        - name: targetType
+          in: query
+          schema: {$ref: '#/components/schemas/PublishTargetType'}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /publish-requests/{id}/withdraw:
+    post:
+      summary: Take back a waiting publish request
+      operationId: withdrawPublishRequest
+      tags:
+        - Publish requests
+      description: |
+        Who: the author. Otherwise 404. Publishing the same item again replaces a waiting request by itself.
+        Codes: 404 NOT_FOUND; 409 REQUEST_RESOLVED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Withdrawn.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/publish-requests:
+    get:
+      summary: List everyone's publish requests
+      operationId: adminListPublishRequests
+      tags:
+        - Admin
+      description: |
+        status=PENDING is the review queue, oldest first. Otherwise newest first.
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/PublishRequestStatus'}
+        - name: targetType
+          in: query
+          schema: {$ref: '#/components/schemas/PublishTargetType'}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/publish-requests/{id}:
+    get:
+      summary: Get a publish request with its content
+      operationId: adminGetPublishRequest
+      tags:
+        - Admin
+      description: |
+        The content is the author's working item as it is now: one of `problem`, `worksheet`, `asset`, the others
+        are null (all null when the author deleted it). `outdated` = it changed after it was submitted, so it can't be
+        approved. Load its images from /admin/publish-requests/{id}/assets/{assetId}/content.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/publish-requests/{id}/assets/{assetId}/content:
+    get:
+      summary: Get an image of a publish request
+      operationId: adminGetPublishRequestImage
+      tags:
+        - Admin
+      description: |
+        The raw bytes of an image the requested content shows. Any other image is 404.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - name: assetId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Sqid'}
+      responses:
+        '200':
+          description: The image.
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+            image/gif:
+              schema: {type: string, format: binary}
+        '304':
+          description: The browser's cached copy is still valid.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/publish-requests/{id}/approve:
+    post:
+      summary: Approve a publish request
+      operationId: adminApprovePublishRequest
+      tags:
+        - Admin
+      description: |
+        Publishes exactly what was submitted. All or nothing.
+        Codes: 403 FORBIDDEN (also: the author is banned, or the public copy is blocked), TRUST_TOO_LOW;
+        404 NOT_FOUND; 409 REQUEST_OUTDATED, REQUEST_RESOLVED, LICENSE_REQUIRED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/publish-requests/{id}/reject:
+    post:
+      summary: Reject a publish request
+      operationId: adminRejectPublishRequest
+      tags:
+        - Admin
+      description: |
+        Nothing public changes. The author sees the reason. Codes: 404 NOT_FOUND; 409 REQUEST_RESOLVED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/content/{type}:
+    get:
+      summary: List public content
+      operationId: adminListContent
+      tags:
+        - Admin
+      description: |
+        Public copies of everyone, newest first, blocked and withdrawn ones too. Set children are not listed.
+        Open one through its own endpoint, e.g. GET /problems/{id}.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - name: status
+          in: query
+          schema: {type: string, enum: [PUBLISHED, WITHDRAWN, BLOCKED]}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/content/{type}/{id}/block:
+    post:
+      summary: Block public content
+      operationId: adminBlockContent
+      tags:
+        - Admin
+      description: |
+        Hides it, and its author can't publish it again until it is unblocked. A set is blocked with its parts.
+        Copies other teachers made stay. Codes: 404 NOT_FOUND (also a private item); 409 ALREADY_BLOCKED, IS_SET_CHILD.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/content/{type}/{id}/unblock:
+    post:
+      summary: Unblock public content
+      operationId: adminUnblockContent
+      tags:
+        - Admin
+      description: |
+        Back to the status it had before the block. Codes: 404 NOT_FOUND; 409 NOT_BLOCKED, IS_SET_CHILD.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/content/{type}/{id}/remove:
+    post:
+      summary: Remove public content
+      operationId: adminRemoveContent
+      tags:
+        - Admin
+      description: |
+        Hides it (WITHDRAWN) and takes it off public worksheets (an image: off public problems). Nothing is deleted:
+        the author keeps their own item and may publish it again. Copies other teachers made stay.
+        Codes: 404 NOT_FOUND (also a private item); 409 ALREADY_BLOCKED, IS_SET_CHILD.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/users:
+    get:
+      summary: List accounts
+      operationId: adminListUsers
+      tags:
+        - Admin
+      description: |
+        Oldest first. `q` is a part of the username, display name or email.
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 255}
+        - name: role
+          in: query
+          schema: {$ref: '#/components/schemas/UserRole'}
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/UserStatus'}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/users/{id}/ban:
+    post:
+      summary: Ban a user
+      operationId: adminBanUser
+      tags:
+        - Admin
+      description: |
+        Who can manage whom: an admin manages teachers, a superadmin also admins. Nobody manages a superadmin or
+        themselves (403 FORBIDDEN).
+        The user is out from their next request, and all their content is hidden from others: public items, teacher
+        shares and student links. Copies other teachers made stay. Already banned → 200, no change.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/users/{id}/unban:
+    post:
+      summary: Unban a user
+      operationId: adminUnbanUser
+      tags:
+        - Admin
+      description: |
+        Who can manage whom: an admin manages teachers, a superadmin also admins. Nobody manages a superadmin or
+        themselves (403 FORBIDDEN).
+        Their content is visible again as before.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/users/{id}/role:
+    patch:
+      summary: Change a user's role
+      operationId: adminSetUserRole
+      tags:
+        - Admin
+      description: |
+        Who can manage whom: an admin manages teachers, a superadmin also admins. Nobody manages a superadmin or
+        themselves (403 FORBIDDEN).
+        Verifying a teacher is VERIFIED_TEACHER. Only a superadmin can give ADMIN. SUPERADMIN can't be given here.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRoleRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/moderation-log:
+    get:
+      summary: List what admins did
+      operationId: adminListModerationLog
+      tags:
+        - Admin
+      description: |
+        Newest first. An unknown targetId matches nothing.
+      parameters:
+        - name: targetType
+          in: query
+          schema: {type: string, enum: [PROBLEM, WORKSHEET, ASSET, USER]}
+        - name: targetId
+          in: query
+          schema: {type: string}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationLogPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
   securitySchemes:
     cookieAuth:
@@ -3874,6 +4400,133 @@ components:
           maxLength: 254
           description: The exact email of the teacher's account (case is ignored).
 
+    # --- review and administration ---
+    PublishTargetType: {type: string, enum: [PROBLEM, WORKSHEET, ASSET]}
+    PublishRequestStatus: {type: string, enum: [PENDING, APPROVED, REJECTED, WITHDRAWN]}
+    UserRole: {type: string, enum: [REGISTERED_TEACHER, VERIFIED_TEACHER, TRUSTED_TEACHER, ADMIN, SUPERADMIN]}
+    UserStatus: {type: string, enum: [ACTIVE, BLOCKED], description: BLOCKED = banned.}
+    PublishRequestItem:
+      type: object
+      required: [id, targetType, targetId, targetName, requester, status, reason, createdAt, resolvedAt]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        targetType: {$ref: '#/components/schemas/PublishTargetType'}
+        targetId: {type: string, example: k3Xa9, description: The author's working item.}
+        targetName: {type: string, description: Its name when it was submitted.}
+        requester: {$ref: '#/components/schemas/UserRef'}
+        status: {$ref: '#/components/schemas/PublishRequestStatus'}
+        reason: {type: string, nullable: true, description: Why it was rejected.}
+        createdAt: {type: string, format: date-time}
+        resolvedAt: {type: string, format: date-time, nullable: true}
+    PublishRequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/PublishRequestItem'
+        - type: object
+          required: [outdated, problem, worksheet, asset]
+          properties:
+            outdated:
+              type: boolean
+              description: The content changed after it was submitted (or can't be published any more).
+            problem:
+              anyOf:
+                - $ref: '#/components/schemas/ProblemDetail'
+                - type: object
+                  nullable: true
+                  enum: [null]
+            worksheet:
+              anyOf:
+                - $ref: '#/components/schemas/WorksheetDetail'
+                - type: object
+                  nullable: true
+                  enum: [null]
+            asset:
+              anyOf:
+                - $ref: '#/components/schemas/Asset'
+                - type: object
+                  nullable: true
+                  enum: [null]
+    PublishRequestPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PublishRequestItem'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    ModerationReason:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 1000, pattern: '\S'}
+    ModeratedContent:
+      type: object
+      required: [id, targetType, name, status, author, createdAt]
+      properties:
+        id: {type: string, example: Rz8Lm, description: The public copy.}
+        targetType: {$ref: '#/components/schemas/PublishTargetType'}
+        name: {type: string}
+        status: {type: string, enum: [PUBLISHED, WITHDRAWN, BLOCKED]}
+        author: {$ref: '#/components/schemas/UserRef'}
+        createdAt: {type: string, format: date-time}
+    ModeratedContentPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ModeratedContent'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    AdminUser:
+      type: object
+      required: [id, username, displayName, email, role, status]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        username: {type: string}
+        displayName: {type: string}
+        email: {type: string}
+        role: {$ref: '#/components/schemas/UserRole'}
+        status: {$ref: '#/components/schemas/UserStatus'}
+    AdminUserPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AdminUser'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    UpdateUserRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role: {type: string, enum: [REGISTERED_TEACHER, VERIFIED_TEACHER, TRUSTED_TEACHER, ADMIN]}
+    ModerationLogItem:
+      type: object
+      required: [id, actor, action, targetType, targetId, reason, createdAt]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        actor: {$ref: '#/components/schemas/UserRef'}
+        action:
+          type: string
+          example: BLOCKED
+          description: |
+            APPROVED, REJECTED (publish requests; the target is the author's working item);
+            BLOCKED, UNBLOCKED, WITHDRAWN = removed (the target is the public copy);
+            ACCOUNT_BLOCKED, ACCOUNT_UNBLOCKED, TEACHER_VERIFIED, TRUST_GRANTED, TRUST_REVOKED, ROLE_CHANGED.
+        targetType: {type: string, example: PROBLEM}
+        targetId: {$ref: '#/components/schemas/Sqid'}
+        reason: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+    ModerationLogPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ModerationLogItem'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+
     # --- errors (RFC 9457) ---
     ErrorDetails:
       type: object
@@ -3910,6 +4563,10 @@ components:
                 or for a move: not yours or not private); `detail` says which
             409 NO_UPDATE_AVAILABLE - take-over or dismiss when the copy has no update (or is not a copy)
             409 NOT_PUBLISHED - withdraw on a problem, worksheet or image that was never published
+            409 REQUEST_OUTDATED - approving a publish request whose content changed after it was submitted
+            409 REQUEST_RESOLVED - the publish request is not waiting any more (approved, rejected or withdrawn)
+            409 ALREADY_BLOCKED - blocking or removing content that is already blocked
+            409 NOT_BLOCKED - unblocking content that is not blocked
             409 EMAIL_TAKEN - register with an email that already has an account
             409 USERNAME_TAKEN - register with a username that is already used
             409 ALREADY_ATTACHED - the image is already on this problem or worksheet

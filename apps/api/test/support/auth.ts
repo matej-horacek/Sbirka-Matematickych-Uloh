@@ -5,13 +5,15 @@ import { authConfig } from '../../src/config/auth-config.js';
 // same key the app verifies with (JWT_SECRET, or the dev default). Signing here, synchronously,
 // keeps the ~260 calls fast; the real login/refresh/logout flow is tested in auth.e2e-spec.ts.
 // Every request carries X-Requested-With, as the web client does (CSRF guard), even `as('none')`.
-export type Login = 'jan' | 'eva' | 'petr' | 'none';
+export type Login = 'jan' | 'eva' | 'petr' | 'admin' | 'superadmin' | 'none';
 
-/** jan = TRUSTED (user 1), eva = VERIFIED (user 2), petr = REGISTERED (user 3). */
+/** jan = TRUSTED (user 1), eva = VERIFIED (user 2), petr = REGISTERED (user 3); admin (5) and superadmin (6). */
 export const users = {
   jan: { id: 1, displayName: 'Jan Novák', trust: 'TRUSTED' },
   eva: { id: 2, displayName: 'Eva Svobodová', trust: 'VERIFIED' },
   petr: { id: 3, displayName: 'Petr Dvořák', trust: 'REGISTERED' },
+  admin: { id: 5, displayName: 'Správce', trust: 'TRUSTED' },
+  superadmin: { id: 6, displayName: 'Hlavní správce', trust: 'TRUSTED' },
 } as const;
 
 export const CSRF_HEADER = { 'X-Requested-With': 'XMLHttpRequest' } as const;

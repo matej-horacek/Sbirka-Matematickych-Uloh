@@ -1,3 +1,4 @@
+import { PUBLIC_STATUSES } from '../../publication-links/domain/working-row.js';
 import {Injectable} from "@nestjs/common";
 import {PrismaService} from "../../../database/prisma.service.js";
 import {type NewWorksheet, type WorksheetFilter, WorksheetsRepository} from "./worksheets.repository.js";
@@ -103,6 +104,7 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
     const where: Prisma.worksheetWhereInput = {
       deleted_at: null,
       ...(filter.authorId !== undefined && { author_id: filter.authorId }),
+      ...(filter.activeAuthorsOnly && { user: { status: 'ACTIVE' } }),
       ...(filter.publishStatus !== undefined && { publish_status: filter.publishStatus }),
       ...(filter.publishStatuses !== undefined && { publish_status: { in: [...filter.publishStatuses] } }),
       ...(filter.tagIds?.length && { worksheet_tag: { some: { tag_id: { in: filter.tagIds } } } }),
@@ -246,6 +248,18 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
           problem_id,
           position: positionAt(index),
         })),
+      });
+    });
+  }
+
+  async unlinkFromPublicCopies(problemIds: number[]): Promise<void> {
+    await this.prisma.inTransaction(async (tx) => {
+      const where = { problem_id: { in: problemIds }, worksheet: { publish_status: { in: [...PUBLIC_STATUSES] } } };
+      const gone = await tx.worksheet_problem.findMany({ where, select: { worksheet_id: true } });
+      await tx.worksheet_problem.deleteMany({ where });
+      await tx.worksheet.updateMany({
+        where: { id: { in: gone.map((i) => i.worksheet_id) } },
+        data: { version: { increment: 1 } },
       });
     });
   }

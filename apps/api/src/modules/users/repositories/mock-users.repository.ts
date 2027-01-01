@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { MockDatabase, type UserRow } from '../../../database/mock-database.js';
+import { MockDatabase, type UserRole, type UserRow } from '../../../database/mock-database.js';
+import { ROLE_MAP } from '../domain/roles.js';
 import {
   DuplicateUserError,
   UnknownLanguageError,
   type NewUser,
+  type UserFilter,
   type UsersRepository,
 } from './users.repository.js';
 
@@ -47,5 +49,23 @@ export class MockUsersRepository implements UsersRepository {
     };
     this.db.users.push(row);
     return row;
+  }
+
+  async findMany(filter: UserFilter, page: number, limit: number): Promise<{ rows: UserRow[]; total: number }> {
+    const search = filter.search?.toLowerCase();
+    const matching = this.db.users
+      .filter((u) => filter.role === undefined || u.dbRole === filter.role)
+      .filter((u) => filter.status === undefined || u.status === filter.status)
+      .filter((u) => !search || [u.username, u.displayName, u.email].some((v) => v.toLowerCase().includes(search)))
+      .sort((a, b) => a.id - b.id);
+    return { rows: matching.slice((page - 1) * limit, page * limit), total: matching.length };
+  }
+
+  async setStatus(id: number, status: UserRow['status']): Promise<UserRow> {
+    return Object.assign(this.db.users.find((u) => u.id === id)!, { status });
+  }
+
+  async setRole(id: number, role: UserRole): Promise<UserRow> {
+    return Object.assign(this.db.users.find((u) => u.id === id)!, { dbRole: role, ...ROLE_MAP[role] });
   }
 }

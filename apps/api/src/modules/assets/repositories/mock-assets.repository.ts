@@ -37,8 +37,10 @@ export class MockAssetsRepository implements AssetsRepository {
         (a) =>
           a.deletedAt === null &&
           (filter === 'public'
-            ? a.publishStatus === 'PUBLISHED'
-            : a.uploadedBy === filter.uploadedBy && a.publishStatus === 'PRIVATE'),
+            ? a.publishStatus === 'PUBLISHED' && this.db.isActiveUser(a.uploadedBy)
+            : 'publicCopies' in filter
+              ? filter.publicCopies.includes(a.publishStatus)
+              : a.uploadedBy === filter.uploadedBy && a.publishStatus === 'PRIVATE'),
       )
       // Same order as Prisma: newest first, the higher id first when two share a millisecond.
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id);

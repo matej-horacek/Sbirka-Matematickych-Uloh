@@ -170,7 +170,7 @@ export class AssetsService {
   /** The file of a live image, WITHOUT an access check: the caller has already decided who may see it. */
   async contentUnchecked(id: number, ifNoneMatch: string | undefined): Promise<AssetContent> {
     const row = (await this.rowsByIds([id])).get(id);
-    if (!row) throw ApiError.notFound();
+    if (!row || row.publishStatus === 'BLOCKED') throw ApiError.notFound();
     return this.open(row, ifNoneMatch);
   }
 
@@ -203,6 +203,11 @@ export class AssetsService {
     return this.repo.update(id, { publishStatus: status });
   }
 
+  /** Public copies, newest first (admins; `statuses` picks which). */
+  listPublicCopies(statuses: readonly PublishStatus[], page: number, limit: number) {
+    return this.repo.findMany({ publicCopies: statuses }, page, limit);
+  }
+
   async detailFor(user: CurrentUserData, id: number): Promise<Asset> {
     return this.get(user, id);
   }
@@ -211,8 +216,13 @@ export class AssetsService {
 
   /** The uploader's live image, a PUBLISHED public copy, or one shared with the caller; otherwise 404 (missing and foreign look the same). */
   private async findVisible(user: CurrentUserData, id: number): Promise<AssetRow> {
+    if (user.role === 'ADMIN') {
+      const publicCopy = (await this.rowsByIds([id])).get(id);
+      if (publicCopy && !isWorkingRow(publicCopy)) return publicCopy; // admins see blocked and withdrawn ones too
+    }
     const row = await this.repo.findVisible(id, user.id);
     if (!row) throw ApiError.notFound();
+    if (row.uploadedBy !== user.id && (await this.users.isBanned(row.uploadedBy))) throw ApiError.notFound(); // D-66
     return row;
   }
 

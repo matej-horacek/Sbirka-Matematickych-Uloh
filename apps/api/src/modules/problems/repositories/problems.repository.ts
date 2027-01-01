@@ -12,6 +12,8 @@ export type AttachmentData = Omit<AttachmentRow, 'problemId'>;
 
 export interface ProblemFilter {
   authorId?: number;
+  /** Leave out problems of banned authors (D-66). */
+  activeAuthorsOnly?: boolean;
   publishStatus?: ProblemRow['publishStatus'];
   /** Any of these statuses (D-55: "mine" lists working rows only). */
   publishStatuses?: readonly PublishStatus[];
@@ -58,5 +60,7 @@ export interface ProblemsRepository {
   isAttachedWithin(assetId: number, problemIds: number[]): Promise<boolean>;
   /** Replaces a problem's attachments with `rows` (their own positions are kept). */
   replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void>;
+  /** Takes the image off every public copy of a problem that shows it; working rows keep it. */
+  detachFromPublicCopies(assetId: number): Promise<void>;
   insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow>;
 }

@@ -1,16 +1,16 @@
 import { useTestApp } from '../support/app.js';
 import { expectError, ids } from '../support/expect.js';
-import { buildSet, createProblem, getProblem } from '../support/factory.js';
+import { buildSet, createProblem, getProblem, publish } from '../support/factory.js';
 import { auth } from '../support/auth.js';
 import { malformedIds, overflowIds, seed, unknownId } from '../support/seed.js';
 
 // publishProblem / withdrawProblem — POST /problems/{id}/publish, POST /problems/{id}/withdraw (spec 4.0.0)
 // D-25/D-54: publishing makes or updates a separate PUBLIC COPY, linked to the working row; the working row stays
-// PRIVATE and gets `publication`. D-60: verified and trusted publish at once (no review), registered → 403.
+// PRIVATE and gets `publication`. D-64: trusted publish at once, verified after an admin's approval, registered → 403.
 // D-56: a set publishes its children (each its own public copy). D-57: re-publish updates the same copy; content →
 // version + 1, tags/chapters only → minor_version + 1, nothing → no-op; WITHDRAWN → PUBLISHED; BLOCKED → 403.
 // Licence: needed on every problem; licenseId fills the ones without; a set licence is never changed.
-// Not testable through the API: BLOCKED (moderation has no endpoint; arranged in the store). updateAvailable on
+// BLOCKED is arranged in the store here; the admin endpoints are tested in test/admin. updateAvailable on
 // copies (not built yet): the public copy's version is checked instead.
 describe('publishProblem POST /problems/{id}/publish', () => {
   const ctx = useTestApp();
@@ -22,14 +22,14 @@ describe('publishProblem POST /problems/{id}/publish', () => {
       async (who) => {
         const { api, store } = ctx();
         const p = await createProblem(api, who, { tagIds: [seed.tags.geometry] });
-        const res = await api.as(who).post(`/problems/${p.id}/publish`, { licenseId: seed.licenses.ccBy }).expect(200);
-        expect(res.body).toMatchObject({
+        const body = await publish(api, who, `/problems/${p.id}`, { licenseId: seed.licenses.ccBy });
+        expect(body).toMatchObject({
           id: p.id,
           status: 'PRIVATE',
           source: { type: 'OWN', license: { id: seed.licenses.ccBy } },
           publication: { status: 'PUBLISHED', version: 1, upToDate: true },
         });
-        const publicId = res.body.publication.publicId;
+        const publicId = body.publication.publicId;
         expect(publicId).not.toBe(p.id);
         // The licence is stored on the working row too (chosen once), and the copy has the same content.
         await store.expectRecord('problems', p.id, { publishStatus: 'PRIVATE', source: { licenseId: 2 } });
@@ -42,9 +42,9 @@ describe('publishProblem POST /problems/{id}/publish', () => {
           tagIds: [3],
           source: { originType: 'OWN', licenseId: 2 },
         });
-        // D-60: one auto-approved revision with the content.
+        // One revision with the content: auto-approved for a trusted teacher, by the admin for a verified one (D-64).
         expect(await store.revisions(publicId)).toMatchObject([
-          { status: 'APPROVED', autoApproved: true, minor: false, content: { name: p.name } },
+          { status: 'APPROVED', autoApproved: who === 'jan', minor: false, content: { name: p.name } },
         ]);
         // Others see the public copy, never the working row.
         await api.as('petr').get(`/problems/${publicId}`).expect(200);
@@ -212,7 +212,7 @@ describe('publishProblem POST /problems/{id}/publish', () => {
     async function published(who: 'jan' | 'eva' = 'jan') {
       const { api } = fresh();
       const p = await createProblem(api, who, { tagIds: [seed.tags.linear] });
-      return (await api.as(who).post(`/problems/${p.id}/publish`, { licenseId: seed.licenses.ccBy }).expect(200)).body;
+      return publish(api, who, `/problems/${p.id}`, { licenseId: seed.licenses.ccBy });
     }
 
     it('nothing changed → a no-op: same public id, same versions, no new revision', async () => {
@@ -280,7 +280,7 @@ describe('publishProblem POST /problems/{id}/publish', () => {
     it('BLOCKED public copy → 403 FORBIDDEN, nothing changes', async () => {
       const { api, store } = fresh();
       const p = await published();
-      await store.setPublishStatus('problems', p.publication.publicId, 'BLOCKED'); // moderation has no endpoint yet
+      await store.setPublishStatus('problems', p.publication.publicId, 'BLOCKED');
       await api.as('jan').patch(`/problems/${p.id}`, { lockVersion: p.lockVersion, name: 'Pokus' }).expect(200);
       expectError(await api.as('jan').post(`/problems/${p.id}/publish`), 403, 'FORBIDDEN');
       await store.expectRecord('problems', p.publication.publicId, { name: p.name, publishStatus: 'BLOCKED' });
@@ -345,8 +345,7 @@ describe('withdrawProblem POST /problems/{id}/withdraw', () => {
   it('a set: its public children are withdrawn with it', async () => {
     const { api, store } = ctx();
     const { set } = await buildSet(api, 'eva', 2);
-    const pub = (await api.as('eva').post(`/problems/${set.id}/publish`, { licenseId: seed.licenses.cc0 }).expect(200))
-      .body;
+    const pub = await publish(api, 'eva', `/problems/${set.id}`, { licenseId: seed.licenses.cc0 });
     await api.as('eva').post(`/problems/${set.id}/withdraw`).expect(200);
     const publicSet = pub.publication.publicId;
     await store.expectRecord('problems', publicSet, { publishStatus: 'WITHDRAWN' });
@@ -365,7 +364,7 @@ describe('withdrawProblem POST /problems/{id}/withdraw', () => {
 
   it('BLOCKED → 403 FORBIDDEN, stays BLOCKED', async () => {
     const { api, store } = ctx();
-    await store.setPublishStatus('problems', P.pythagoras, 'BLOCKED'); // moderation has no endpoint yet
+    await store.setPublishStatus('problems', P.pythagoras, 'BLOCKED');
     expectError(await api.as('eva').post(`/problems/${P.pythagorasWorking}/withdraw`), 403, 'FORBIDDEN');
     await store.expectRecord('problems', P.pythagoras, { publishStatus: 'BLOCKED' });
   });

@@ -1,22 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service.js';
 import { Prisma, type user } from '../../../generated/prisma/client.js';
-import type { Role, TrustLevel, UserRow } from '../../../database/mock-database.js';
+import type { UserRole, UserRow } from '../../../database/mock-database.js';
+import { ROLE_MAP } from '../domain/roles.js';
 import {
   DuplicateUserError,
   UnknownLanguageError,
   type NewUser,
+  type UserFilter,
   type UsersRepository,
 } from './users.repository.js';
-
-/** user_role (DB) → the Role + TrustLevel pair the API works with. */
-const ROLE_MAP = {
-  SUPERADMIN: { role: 'ADMIN', trust: 'TRUSTED' },
-  ADMIN: { role: 'ADMIN', trust: 'TRUSTED' },
-  TRUSTED_TEACHER: { role: 'TEACHER', trust: 'TRUSTED' },
-  VERIFIED_TEACHER: { role: 'TEACHER', trust: 'VERIFIED' },
-  REGISTERED_TEACHER: { role: 'TEACHER', trust: 'REGISTERED' },
-} as const satisfies Record<string, { role: Role; trust: TrustLevel }>;
 
 /**
  * DB user → UserRow (also used by the test StoreProbe, and by findByIds).
@@ -82,5 +75,27 @@ export class PrismaUsersRepository implements UsersRepository {
       }
       throw e;
     }
+  }
+
+  async findMany(filter: UserFilter, page: number, limit: number): Promise<{ rows: UserRow[]; total: number }> {
+    const contains = { contains: filter.search, mode: 'insensitive' as const };
+    const where: Prisma.userWhereInput = {
+      role: filter.role,
+      status: filter.status,
+      ...(filter.search && { OR: [{ username: contains }, { display_name: contains }, { email: contains }] }),
+    };
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({ where, orderBy: { id: 'asc' }, skip: (page - 1) * limit, take: limit }),
+      this.prisma.user.count({ where }),
+    ]);
+    return { rows: rows.map(toUserRow), total };
+  }
+
+  async setStatus(id: number, status: UserRow['status']): Promise<UserRow> {
+    return toUserRow(await this.prisma.db.user.update({ where: { id }, data: { status } }));
+  }
+
+  async setRole(id: number, role: UserRole): Promise<UserRow> {
+    return toUserRow(await this.prisma.db.user.update({ where: { id }, data: { role } }));
   }
 }

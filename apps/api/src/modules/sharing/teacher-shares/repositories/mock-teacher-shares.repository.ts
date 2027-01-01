@@ -79,7 +79,7 @@ export class MockTeacherSharesRepository implements TeacherSharesRepository {
       const targetName = this.liveTargetName(target);
       if (targetName === undefined) continue;
       const owner = this.db.users.find((u) => u.id === share.ownerId);
-      if (!owner) continue;
+      if (!owner || (filter.activeOwnersOnly && owner.status !== 'ACTIVE')) continue;
       for (const r of this.db.shareRecipients) {
         if (r.shareId !== share.id) continue;
         if (filter.recipientId !== undefined && r.userId !== filter.recipientId) continue;

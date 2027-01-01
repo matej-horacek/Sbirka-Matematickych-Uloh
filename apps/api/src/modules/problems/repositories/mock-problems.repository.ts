@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isWorkingRow } from '../../publication-links/domain/working-row.js';
 import { positionAt } from '../../../common/utils/position.js';
 import {
   MockDatabase,
@@ -52,6 +53,7 @@ export class MockProblemsRepository implements ProblemsRepository {
     const matching = this.alive
       .filter((p) => p.parentId === null)
       .filter((p) => filter.authorId === undefined || p.authorId === filter.authorId)
+      .filter((p) => !filter.activeAuthorsOnly || this.db.isActiveUser(p.authorId))
       .filter((p) => filter.publishStatus === undefined || p.publishStatus === filter.publishStatus)
       .filter((p) => filter.publishStatuses === undefined || filter.publishStatuses.includes(p.publishStatus))
       .filter((p) => !filter.tagIds?.length || p.tagIds.some((t) => filter.tagIds!.includes(t)))
@@ -119,6 +121,11 @@ export class MockProblemsRepository implements ProblemsRepository {
       ...this.db.attachments.filter((a) => a.problemId !== problemId),
       ...rows.map((r) => ({ ...r, problemId })),
     ];
+  }
+
+  async detachFromPublicCopies(assetId: number): Promise<void> {
+    const publicIds = new Set(this.db.problems.filter((p) => !isWorkingRow(p)).map((p) => p.id));
+    this.db.attachments = this.db.attachments.filter((a) => a.assetId !== assetId || !publicIds.has(a.problemId));
   }
 
   async insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow> {

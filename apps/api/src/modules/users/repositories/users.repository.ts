@@ -1,4 +1,4 @@
-import type { UserRow } from '../../../database/mock-database.js';
+import type { UserRole, UserRow } from '../../../database/mock-database.js';
 
 export const USERS_REPOSITORY = Symbol('USERS_REPOSITORY');
 
@@ -21,6 +21,13 @@ export class DuplicateUserError extends Error {
 /** create() got a language code that does not exist. */
 export class UnknownLanguageError extends Error {}
 
+export interface UserFilter {
+  /** Part of the username, display name or email; case is ignored. */
+  search?: string;
+  role?: UserRole;
+  status?: UserRow['status'];
+}
+
 /** Data access for users. Only queries, no decisions. Implementations: Mock…, Prisma… */
 export interface UsersRepository {
   findByIds(ids: number[]): Promise<UserRow[]>;
@@ -30,4 +37,8 @@ export interface UsersRepository {
   findByUsername(username: string): Promise<UserRow | undefined>;
   /** New REGISTERED_TEACHER. Throws DuplicateUserError / UnknownLanguageError. */
   create(user: NewUser): Promise<UserRow>;
+  /** Oldest account first. */
+  findMany(filter: UserFilter, page: number, limit: number): Promise<{ rows: UserRow[]; total: number }>;
+  setStatus(id: number, status: UserRow['status']): Promise<UserRow>;
+  setRole(id: number, role: UserRole): Promise<UserRow>;
 }

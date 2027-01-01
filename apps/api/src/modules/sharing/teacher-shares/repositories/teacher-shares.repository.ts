@@ -18,6 +18,8 @@ export interface TeacherShareFilter {
   /** Only with targetType. */
   targetId?: number;
   recipientId?: number;
+  /** Leave out shares of banned owners (D-66). */
+  activeOwnersOnly?: boolean;
   sharedFrom?: Date;
   sharedTo?: Date;
 }

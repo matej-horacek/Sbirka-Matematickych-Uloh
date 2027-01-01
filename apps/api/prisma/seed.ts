@@ -19,7 +19,7 @@ async function main() {
     console.log('db:seed base skipped: the database is not empty.');
   } else {
     await seedDatabase(prisma);
-    console.log('db:seed base done: 1 language, 4 users (jan, eva, petr, blocked), 4 licences, 4 tags, 4 chapters, 9 problems.');
+    console.log('db:seed base done: 1 language, 6 users (jan, eva, petr, blocked, admin, superadmin), 4 licences, 4 tags, 4 chapters, 9 problems.');
   }
   console.log(`db:seed ${await seedLibrary(prisma, storageConfig().root)}`);
 }
