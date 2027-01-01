@@ -15,7 +15,20 @@ Monorepo (pnpm workspaces):
 - pnpm (přes Corepack: `corepack enable`)
 - Docker Desktop (databáze v kontejneru)
 
-## Rychlý start (po naklonování)
+## Celá aplikace jedním příkazem
+
+Databáze, API i web v kontejnerech. Stačí Docker Desktop, Node ani pnpm nejsou potřeba.
+
+```powershell
+docker compose up -d --build     # web http://localhost:8080, dokumentace API http://localhost:8080/docs
+docker compose down              # zastaví, data zůstanou
+```
+
+Migrace i ukázková data se nasadí samy při startu. Po `git pull` stačí stejný příkaz znovu.
+Databáze a obrázky jsou společné s `pnpm dev`, takže mezi oběma způsoby lze přecházet.
+Jen pro vývoj: hesla a klíče jsou veřejně známé.
+
+## Vývoj (po naklonování)
 
 Všechno z kořene repa, v tomto pořadí. Docker Desktop musí běžet.
 
@@ -126,7 +139,15 @@ pnpm format:check            # Prettier (formátování: pnpm format)
 pnpm test                    # testy API nad mockem
 pnpm test:prisma             # e2e testy nad Prisma databází (dočasná DB na portu 5433, vyžaduje Docker)
 pnpm verify                  # celá kontrola před commitem
+pnpm stack:check             # ověří běžící `docker compose up` (stránka, přihlášení, obrázky)
 ```
+
+**CI** (`.github/workflows/ci.yml`) běží u každého pull requestu a po sloučení do `main`: spec, typy, lint a unit testy,
+API testy nad mockem i nad Postgresem a sestavení a spuštění celé aplikace v Dockeru.
+`type-check` webu v CI zatím není, protože dnes neprochází.
+
+Testy: obrázek nahraje `uploadImage()` z `test/support/factory.ts`, soubory jdou vždy do dočasné složky.
+`TEST_WORKERS=4 pnpm test:prisma` spustí víc testů najednou (výchozí 2; každý má vlastní databázi).
 
 Formátování: Prettier v kořeni (`.prettierrc.json`) platí pro API a sdílené balíčky.
 `apps/web` má vlastní konfiguraci.

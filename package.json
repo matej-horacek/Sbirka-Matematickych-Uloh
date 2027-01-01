@@ -15,7 +15,6 @@
     "dev:api": "pnpm --filter @matematika/api dev",
     "dev:web": "pnpm --filter @matematika/web dev",
     "typecheck": "pnpm -r typecheck",
-    "baseline:build": "node scripts/build-baseline.mjs",
     "spec:lint": "redocly lint packages/shared/contracts/openapi.yaml",
     "spec:examples": "node scripts/check-spec-examples.mjs",
     "spec:drift": "node scripts/spec-drift.mjs",
@@ -29,7 +28,8 @@
     "test:unit": "pnpm --filter @matematika/api test:unit",
     "test:e2e": "pnpm --filter @matematika/api test:e2e",
     "test:unskipped": "pnpm --filter @matematika/api test:unskipped",
-    "test:prisma": "node scripts/test-prisma.mjs"
+    "test:prisma": "node scripts/test-prisma.mjs",
+    "stack:check": "node scripts/check-stack.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

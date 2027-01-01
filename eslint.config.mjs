@@ -24,7 +24,7 @@ export default tseslint.config(
   {
     // The TODO stubs keep their (unused) parameters so the signatures read like the interface.
     files: ['apps/api/src/**/prisma-*.repository.ts'],
-    rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },
+    rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }] },
   },
   {
     files: ['scripts/**/*.{js,mjs,cjs}'],

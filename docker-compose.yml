@@ -1,0 +1,55 @@
+# The whole app with one command (Postgres + API + web):
+#   docker compose up -d --build      http://localhost:8080 (API docs: http://localhost:8080/docs)
+#   docker compose down               stops it; the data stays
+# Only the database, for `pnpm dev` on the host: docker compose -f docker-compose.dev.yml up -d
+# Both use the same database and the same image files, so you can switch between them.
+# For development only: known passwords and the built-in JWT secret.
+# Other ports: WEB_PORT=8081 DB_PORT=5435 docker compose up -d
+services:
+  db:
+    extends:
+      file: docker-compose.dev.yml
+      service: db
+
+  api:
+    image: sbirka-api
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATA_SOURCE: prisma
+      # Inside the compose network Postgres is "db" on its own port 5432.
+      DATABASE_URL: postgresql://app:app@db:5432/sbirka
+      STORAGE_ROOT: /data/storage
+      # nginx stands in front, so the browser's address is one hop away.
+      TRUST_PROXY: 1
+    volumes: ["${STORAGE_DIR:-./apps/api/storage}:/data/storage"]
+    # Both need the database, so they run at start, not at build time. The seed adds only what is missing.
+    command: ["sh", "-c", "pnpm exec prisma migrate deploy && pnpm db:seed && exec node dist/main"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/openapi.yaml').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  web:
+    image: sbirka-web
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    ports: ["${WEB_PORT:-8080}:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  dbdata:

@@ -1,0 +1,18 @@
+name: Setup
+description: Node, pnpm, dependencies and generated code (contracts, Prisma client)
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6 # version comes from "packageManager" in package.json
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: pnpm
+    - shell: bash
+      # Installed twice: .npmrc copies the workspace packages into apps/api at install time, and the contracts
+      # are only complete after their build.
+      run: |
+        pnpm install --frozen-lockfile
+        pnpm --filter @matematika/contracts build
+        pnpm install --frozen-lockfile
+        pnpm --filter @matematika/api db:generate

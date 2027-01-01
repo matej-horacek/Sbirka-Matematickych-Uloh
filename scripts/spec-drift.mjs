@@ -4,7 +4,7 @@
 // Regenerates types + Zod schemas from the current spec into a temp dir (never into src/generated)
 // and compares them with packages/shared/contracts/src/generated, per exported symbol.
 // Note: src/generated is gitignored (nothing is committed), so the reference is whatever was
-// generated locally last — after `pnpm baseline:build` that is the 1.0.1 spec the mock uses.
+// generated locally last.
 //
 // Usage: pnpm spec:drift            summary per symbol, exit 1 on any drift
 //        pnpm spec:drift --diff     also print a unified line diff of each changed file
@@ -20,7 +20,7 @@ const showDiff = process.argv.includes('--diff');
 const FILES = ['types.gen.ts', 'zod.gen.ts'];
 
 if (!existsSync(join(current, 'types.gen.ts'))) {
-  console.error(`No generated code at ${current}. Run \`pnpm baseline:build\` first.`);
+  console.error(`No generated code at ${current}. Run \`pnpm --filter @matematika/contracts build\` first.`);
   process.exit(2);
 }
 
