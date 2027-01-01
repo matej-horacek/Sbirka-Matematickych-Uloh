@@ -4,6 +4,7 @@ import type { ProblemRow } from '../../../database/mock-database.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { decodeId } from '../../../common/utils/ids.js';
+import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
@@ -11,10 +12,13 @@ import { PROBLEMS_REPOSITORY, type ProblemsRepository } from '../repositories/pr
 import { ProblemCopiesService } from './problem-copies.service.js';
 
 /** Set operations: dissolve, and adding, reordering and removing single children. */
+const LOCK_MESSAGE = 'Someone saved this set in between. Reload and try again.';
+
 @Injectable()
 export class ProblemSetsService {
   constructor(
     @Inject(PROBLEMS_REPOSITORY) private readonly repo: ProblemsRepository,
+    @Inject(TRANSACTION_RUNNER) private readonly tx: TransactionRunner,
     private readonly copies: ProblemCopiesService,
     private readonly licenses: LicensesService,
     private readonly users: UsersService,
@@ -41,9 +45,7 @@ export class ProblemSetsService {
     if (set.parentId !== null) {
       throw ApiError.conflict(ErrorCode.IS_SET_CHILD, 'A set child cannot become a set.');
     }
-    if (body.lockVersion !== set.lockVersion) {
-      throw ApiError.conflict(ErrorCode.LOCK_MISMATCH, 'Someone saved this set in between. Reload and try again.');
-    }
+    if (body.lockVersion !== set.lockVersion) throw this.lockMismatch(); // fast fail; the real guard is restructure()
     if (set.result != null) {
       throw ApiError.conflict(ErrorCode.SET_PARENT_HAS_RESULT, 'A set parent must not have a result. Clear it first.');
     }
@@ -101,19 +103,19 @@ export class ProblemSetsService {
 
     if (this.needsReview(user, set)) return { accepted: true };
 
-    const child = isMove ? source : await this.copies.copy(user.id, source);
-    await this.repo.update(child.id, {
-      parentId: set.id,
-      publishStatus: set.publishStatus,
-      source: { ...child.source, licenseId: published ? licenseId : child.source.licenseId },
+    await this.restructure(set, this.lockMismatch(), async () => {
+      const child = isMove ? source : await this.copies.copy(user.id, source);
+      await this.repo.update(child.id, {
+        parentId: set.id,
+        publishStatus: set.publishStatus,
+        source: { ...child.source, licenseId: published ? licenseId : child.source.licenseId },
+      });
+
+      // All children are renumbered on every save (see common/utils/position.ts).
+      const order = existing.map((c) => c.id);
+      order.splice(insertAt, 0, child.id);
+      await this.repo.renumberChildren(set.id, order);
     });
-
-    // All children are renumbered on every save (see common/utils/position.ts).
-    const order = existing.map((c) => c.id);
-    order.splice(insertAt, 0, child.id);
-    await this.repo.renumberChildren(set.id, order);
-
-    await this.repo.update(set.id, { lockVersion: set.lockVersion + 1 });
     return { accepted: false };
   }
 
@@ -140,14 +142,11 @@ export class ProblemSetsService {
       if (index < 0) throw ApiError.badRequest('afterId is not a child of this set.');
       insertAt = index + 1;
     }
-    if (body.lockVersion !== set.lockVersion) {
-      throw ApiError.conflict(ErrorCode.LOCK_MISMATCH, 'Someone saved this set in between. Reload and try again.');
-    }
+    if (body.lockVersion !== set.lockVersion) throw this.lockMismatch();
     if (this.needsReview(user, set)) return { accepted: true };
 
     rest = [...rest.slice(0, insertAt), childId, ...rest.slice(insertAt)];
-    await this.repo.renumberChildren(set.id, rest);
-    await this.repo.update(set.id, { lockVersion: set.lockVersion + 1 });
+    await this.restructure(set, this.lockMismatch(), () => this.repo.renumberChildren(set.id, rest));
     return { accepted: false };
   }
 
@@ -163,19 +162,32 @@ export class ProblemSetsService {
   ): Promise<{ accepted: boolean }> {
     const child = (await this.repo.findChildren(set.id)).find((c) => c.id === childId);
     if (!child) throw ApiError.notFound();
-    if (lockVersion !== set.lockVersion) {
-      throw ApiError.preconditionFailed(
-        ErrorCode.LOCK_MISMATCH,
-        'Someone saved this set in between. Reload and try again.',
-      );
-    }
+    const mismatch = ApiError.preconditionFailed(ErrorCode.LOCK_MISMATCH, LOCK_MESSAGE);
+    if (lockVersion !== set.lockVersion) throw mismatch;
     if (this.needsReview(user, set)) return { accepted: true };
 
     // DOMAIN-REVIEW (last child out): the child becomes a standalone PRIVATE problem; when it was the
     // last one, the set is a plain problem again (a set is just a problem with children).
-    await this.repo.update(child.id, { parentId: null, position: null, publishStatus: 'PRIVATE' });
-    await this.repo.update(set.id, { lockVersion: set.lockVersion + 1 });
+    await this.restructure(set, mismatch, async () => {
+      await this.repo.update(child.id, { parentId: null, position: null, publishStatus: 'PRIVATE' });
+    });
     return { accepted: false };
+  }
+
+  /**
+   * Every change of a set's parts: claims the set's lock first, so of two changes at the same time only one goes
+   * through, then raises the set's version (Q-004) and makes the change. All in one transaction.
+   */
+  private restructure(set: ProblemRow, mismatch: ApiError, change: () => Promise<void>): Promise<void> {
+    return this.tx.run(async () => {
+      if (!(await this.repo.updateIfLockVersion(set.id, set.lockVersion, {}))) throw mismatch;
+      await this.repo.incrementVersion(set.id);
+      await change();
+    });
+  }
+
+  private lockMismatch(): ApiError {
+    return ApiError.conflict(ErrorCode.LOCK_MISMATCH, LOCK_MESSAGE);
   }
 
   /** TODO Phase B: store the change as a revision waiting for review. The mock stores nothing. */

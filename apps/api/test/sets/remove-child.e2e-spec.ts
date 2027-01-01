@@ -9,7 +9,6 @@ import { malformedIds, seed, unknownId } from '../support/seed.js';
 //   Last child out → the set is a plain problem again (childCount 0). The set's lockVersion travels in
 //   If-Match as an ETag ("4"). 200 with the whole set (not 204). 400 missing/malformed If-Match;
 //   403; 404 (set, or childId not in this set); 412 LOCK_MISMATCH.
-// Not asserted: the set's `version` after a structure change (Q-004).
 // Not reachable through the API: the 202 path (see add-child.e2e-spec.ts).
 describe('removeSetChild DELETE /problems/{id}/children/{childId}', () => {
   const ctx = useTestApp();
@@ -40,12 +39,12 @@ describe('removeSetChild DELETE /problems/{id}/children/{childId}', () => {
       expect(ids(mine.body.items)).toContain(c1);
     });
 
-    it('raises the set’s lockVersion by one (response and store)', async () => {
+    it('raises the set’s lockVersion and version by one (response and store)', async () => {
       const { api, store } = ctx();
       const { set, children } = await buildSet(api, 'eva', 2);
       const res = await takeOut('eva', set.id, children[1], etag(set.lockVersion)).expect(200);
-      expect(res.body.lockVersion).toBe(set.lockVersion + 1);
-      await store.expectRecord('problems', set.id, { lockVersion: set.lockVersion + 1 });
+      expect(res.body).toMatchObject({ lockVersion: set.lockVersion + 1, version: set.version + 1 });
+      await store.expectRecord('problems', set.id, { lockVersion: set.lockVersion + 1, version: set.version + 1 });
     });
 
     it('the remaining children keep their order', async () => {

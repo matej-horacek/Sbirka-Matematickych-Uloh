@@ -61,7 +61,7 @@ describe('addSetChild POST /problems/{id}/children', () => {
       const p = await createProblem(api, 'eva');
       const res = await add('eva', set.id, { lockVersion: 1, problemId: p.id }).expect(200);
       expect(res.body.lockVersion).toBe(2);
-      await store.expectRecord('problems', set.id, { lockVersion: 2 });
+      await store.expectRecord('problems', set.id, { lockVersion: 2, version: 2 }); // Q-004
     });
 
     it('into a published set: the child goes into the working set only (PRIVATE), the public copy is unchanged', async () => {
@@ -277,7 +277,6 @@ describe('addSetChild POST /problems/{id}/children', () => {
 
     // LICENSE_REQUIRED for "copying into a PUBLISHED set" is not reachable while there is no review: a working set
     // is never PUBLISHED (D-60). The licence is checked when the set is published (publish.e2e-spec.ts).
-
   });
 
   describe('auth and ownership', () => {
