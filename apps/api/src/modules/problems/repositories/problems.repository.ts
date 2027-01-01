@@ -54,6 +54,8 @@ export interface ProblemsRepository {
   renumberChildren(parentId: number, orderedChildIds: number[]): Promise<void>;
   /** The attachments of these problems, each problem's in position order. */
   findAttachments(problemIds: number[]): Promise<AttachmentRow[]>;
+  /** Whether the image is attached to one of these live problems, or to a live child of one of them. */
+  isAttachedWithin(assetId: number, problemIds: number[]): Promise<boolean>;
   /** Replaces a problem's attachments with `rows` (their own positions are kept). */
   replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void>;
   insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow>;

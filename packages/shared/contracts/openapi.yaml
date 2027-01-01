@@ -28,6 +28,12 @@ info:
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 4.3.0 (2026-12-30): images on problems. POST /problems/{id}/attachments and PATCH/DELETE
+      /problems/{id}/attachments/{assetId} are implemented (no longer planned) and ProblemDetail returns `attachments`, also on each set child. Students see the images
+      too: `attachments` on SharedProblem and SharedProblemPart, and the new endpoint
+      GET /shared/{code}/assets/{assetId}/content, which needs no login.
+      SharedWorksheet also returns the worksheet's global `tags` and `chapters`.
+
     - 4.2.0 (2026-12-20): teacher shares. Share a problem, worksheet or image with another teacher
       by email (POST /teacher-shares), list your shares and what was shared with you (GET /teacher-shares,
       GET /teacher-shares/received; filter by item type, teacher and share date), and stop sharing
@@ -88,7 +94,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 4.2.0
+  version: 4.3.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -113,7 +119,7 @@ tags:
   - name: Assets
     description: Upload images and read them back (details and the file itself).
   - name: Attachments
-    description: 'Planned: put images from your library into problems and worksheets.'
+    description: 'Put images from your library into problems (worksheets: planned).'
   - name: Student links
     description: 'Links created by a teacher to share his work to his students'
   - name: Teacher shares
@@ -1068,13 +1074,11 @@ paths:
     post:
       summary: Attach an image to a problem
       operationId: addProblemAttachment
-      x-status: planned
       tags:
         - Attachments
       description: |
-        **Planned, not implemented yet.**
-        Who: the author only, and only while the problem is PRIVATE (until D-25). 403 on a problem that
-        is not private (yours or someone else's published one), 404 on someone else's private one.
+        Who: the author only, on their working problem. 403 on a public copy (also your own),
+        404 on someone else's private problem.
         A set child gets images through its own id and its own lockVersion.
         `assetId` must be an image from your own library. One image can be on a problem only once.
         Position with `afterId`: missing = at the end, null = first, an assetId = right after that image.
@@ -1118,12 +1122,10 @@ paths:
     patch:
       summary: Move or resize an image in a problem
       operationId: updateProblemAttachment
-      x-status: planned
       tags:
         - Attachments
       description: |
-        **Planned, not implemented yet.**
-        Who: the author only, while the problem is PRIVATE (as for adding).
+        Who: the author only, on their working problem (as for adding).
         Send lockVersion and at least one of `afterId`, `placement`, `size`.
         `afterId`: null = first, an assetId = right after that image.
         Raises lockVersion and version. Returns the whole problem.
@@ -1165,12 +1167,10 @@ paths:
     delete:
       summary: Remove an image from a problem
       operationId: removeProblemAttachment
-      x-status: planned
       tags:
         - Attachments
       description: |
-        **Planned, not implemented yet.**
-        Who: the author only, while the problem is PRIVATE (as for adding).
+        Who: the author only, on their working problem (as for adding).
         Only unlinks the image: it stays in your library. The problem's lockVersion goes in If-Match.
         Raises lockVersion and version. Returns 200 with the whole problem (the new lockVersion).
         Codes: 400 VALIDATION_FAILED (missing or malformed If-Match); 403 FORBIDDEN;
@@ -2495,6 +2495,55 @@ paths:
           $ref: '#/components/responses/ShareExpired'
         '429':
           $ref: '#/components/responses/TooManyAttempts'
+  /shared/{code}/assets/{assetId}/content:
+    get:
+      summary: Get an image of a shared worksheet
+      operationId: getSharedAssetContent
+      tags:
+        - Student links
+      description: |
+        Who: anyone, no login. Take the path from `contentUrl` in GET /shared/{code}.
+        Only images the worksheet shows right now (on a problem or a part of a set); any other image
+        is 404. Returns the raw bytes, meant for `<img src>`.
+        The browser asks again each time (`no-cache`), so the image stops loading once the link does;
+        an unchanged file answers 304 to If-None-Match.
+        Codes: 404 NOT_FOUND (no such link, or not an image of this worksheet); 410 SHARE_EXPIRED;
+        429 TOO_MANY_ATTEMPTS.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ShareCode'
+        - name: assetId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Sqid'}
+      responses:
+        '200':
+          description: The image bytes, with the stored type as Content-Type.
+          headers:
+            ETag:
+              $ref: '#/components/headers/AssetETag'
+            Cache-Control:
+              schema: {type: string, example: 'private, no-cache'}
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        '304':
+          description: Not modified. The If-None-Match ETag still matches; use the cached copy.
+          headers:
+            ETag:
+              $ref: '#/components/headers/AssetETag'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/ShareExpired'
+        '429':
+          $ref: '#/components/responses/TooManyAttempts'
 
   /teacher-shares:
     get:
@@ -3022,7 +3071,7 @@ components:
       enum: [S, M, L]
       description: Display size of the image.
     Attachment:
-      description: Planned. One image shown in a problem or worksheet.
+      description: One image shown in a problem or worksheet.
       type: object
       required: [asset, placement, size]
       properties:
@@ -3297,7 +3346,7 @@ components:
             source: {$ref: '#/components/schemas/SourceRef'}
             attachments:
               type: array
-              description: Planned, not returned yet. The problem's images in display order.
+              description: The problem's images in display order. An image deleted from the library is left out.
               items: {$ref: '#/components/schemas/Attachment'}
             lockVersion:
               type: integer
@@ -3688,6 +3737,11 @@ components:
         id: {$ref: '#/components/schemas/Sqid'}
         name: {$ref: '#/components/schemas/ProblemName'}
         assignment: {$ref: '#/components/schemas/ProblemAssignment'}
+        attachments:
+          type: array
+          description: |
+            The images in display order. Their `contentUrl` works without a login while the link is active.
+          items: {$ref: '#/components/schemas/Attachment'}
     SharedProblem:
       type: object
       required: [id, name, assignment, difficulty, author, source, children]
@@ -3696,6 +3750,11 @@ components:
         id: {$ref: '#/components/schemas/Sqid'}
         name: {$ref: '#/components/schemas/ProblemName'}
         assignment: {$ref: '#/components/schemas/ProblemAssignment'}
+        attachments:
+          type: array
+          description: |
+            The images in display order. Their `contentUrl` works without a login while the link is active.
+          items: {$ref: '#/components/schemas/Attachment'}
         difficulty: {type: integer, nullable: true, minimum: 1, maximum: 10}
         author: {$ref: '#/components/schemas/UserRef'}
         source: {$ref: '#/components/schemas/SharedSource'}
@@ -3711,6 +3770,14 @@ components:
         language: {type: string, nullable: true, example: cs}
         difficulty: {type: integer, nullable: true, minimum: 1, maximum: 10}
         author: {$ref: '#/components/schemas/UserRef'}
+        tags:
+          type: array
+          description: The worksheet's global tags. The teacher's personal tags are left out.
+          items: {$ref: '#/components/schemas/TagRef'}
+        chapters:
+          type: array
+          description: The worksheet's global chapters. The teacher's personal chapters are left out.
+          items: {$ref: '#/components/schemas/ChapterRef'}
         items:
           type: array
           description: In worksheet order; deleted problems are left out.
@@ -3832,7 +3899,7 @@ components:
             409 NOT_PUBLISHED - withdraw on a problem, worksheet or image that was never published
             409 EMAIL_TAKEN - register with an email that already has an account
             409 USERNAME_TAKEN - register with a username that is already used
-            409 ALREADY_ATTACHED - the image is already on this problem or worksheet (planned)
+            409 ALREADY_ATTACHED - the image is already on this problem or worksheet
             413 FILE_TOO_LARGE - the uploaded file is bigger than the server allows
             415 UNSUPPORTED_MEDIA_TYPE - the uploaded file is not PNG, JPEG or WebP
             410 SHARE_EXPIRED - the student link was revoked or has expired, or its worksheet was deleted

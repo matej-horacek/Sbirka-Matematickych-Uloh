@@ -108,6 +108,12 @@ export class MockProblemsRepository implements ProblemsRepository {
       .map((a) => ({ ...a }));
   }
 
+  async isAttachedWithin(assetId: number, problemIds: number[]): Promise<boolean> {
+    const roots = this.alive.filter((p) => problemIds.includes(p.id)).map((p) => p.id);
+    const shown = this.alive.filter((p) => roots.includes(p.id) || (p.parentId !== null && roots.includes(p.parentId)));
+    return this.db.attachments.some((a) => a.assetId === assetId && shown.some((p) => p.id === a.problemId));
+  }
+
   async replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void> {
     this.db.attachments = [
       ...this.db.attachments.filter((a) => a.problemId !== problemId),

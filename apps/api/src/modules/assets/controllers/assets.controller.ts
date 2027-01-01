@@ -10,13 +10,14 @@ import {
   Post,
   Query,
   Res,
-  StreamableFile,
+  type StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from "@nestjs/common";
 import {FileInterceptor} from "@nestjs/platform-express";
 import type {Response} from "express";
 import type {Asset, AssetPage} from "@matematika/contracts";
+import {sendAssetContent} from "./asset-content.response.js";
 import {AssetsService} from "../services/assets.service.js";
 import {CurrentUser, type CurrentUserData} from "../../../common/decorators/current-user.decorator.js";
 import {FileTypeValidationPipe, type UploadedImage} from "../../../common/pipes/file-type.pipe.js";
@@ -109,20 +110,7 @@ export class AssetsController {
     @Res({passthrough: true}) res: Response,
   ): Promise<StreamableFile | void> {
     const result = await this.assets.content(user, id, ifNoneMatch);
-
-    res.setHeader('ETag', result.etag);
-    res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (result.notModified) {
-      res.status(304);
-      return;
-    }
-
-    return new StreamableFile(result.body, {
-      type: result.mimeType,
-      length: result.sizeBytes,
-      disposition: `${query.download ? 'attachment' : 'inline'}; filename="${result.filename}"`,
-    });
+    return sendAssetContent(res, result, {cacheControl: CONTENT_CACHE_CONTROL, download: query.download});
   }
 
 

@@ -79,6 +79,27 @@ describe('student links', () => {
       expect(JSON.stringify(res.body)).not.toMatch(/"result"|lockVersion|"status"/);
     });
 
+    it('shows the global tags and chapters, but not the teacher’s personal ones', async () => {
+      const ws = (await jan().get(`/worksheets/${JANS_EMPTY}`).expect(200)).body;
+      const { code } = (await create({ worksheetId: JANS_EMPTY, expiresAt: null }).expect(201)).body;
+      expect((await student().get(`/shared/${code}`).expect(200)).body.worksheet).toMatchObject({ tags: [], chapters: [] });
+
+      const { tags, chapters } = seed;
+      const saved = await jan()
+        .patch(`/worksheets/${JANS_EMPTY}`, {
+          lockVersion: ws.lockVersion,
+          tagIds: [tags.geometry, tags.janPersonal],
+          chapterIds: [chapters.planimetry, chapters.janPersonal],
+        })
+        .expect(200);
+      expect(saved.body.tags).toHaveLength(2); // the teacher sees both
+
+      expect((await student().get(`/shared/${code}`).expect(200)).body.worksheet).toMatchObject({
+        tags: [{ id: tags.geometry, name: 'geometrie', scope: 'global' }],
+        chapters: [{ id: chapters.planimetry, name: 'Planimetrie', scope: 'global' }],
+      });
+    });
+
     it('accepts a typed code: lower case, hyphen, spaces', async () => {
       const { code } = (await create({ worksheetId: JANS, expiresAt: null }).expect(201)).body;
       const typed = ` ${code.slice(0, 5).toLowerCase()}-${code.slice(5).toLowerCase()} `;

@@ -1,4 +1,4 @@
-import type { Asset, Publication } from '@matematika/contracts';
+import type { Asset, AssetRef, Publication } from '@matematika/contracts';
 import type { AssetRow } from '../../../database/mock-database.js';
 import { encodeId } from '../../../common/utils/ids.js';
 
@@ -8,6 +8,15 @@ import { encodeId } from '../../../common/utils/ids.js';
  */
 export function assetContentUrl(publicId: string): string {
   return `/api/v1/assets/${publicId}/content`;
+}
+
+/** Builds an image's contentUrl from its public id. */
+export type ContentUrl = (publicId: string) => string;
+
+/** The part of an image a problem needs to show it. Students get their own `contentUrl` (no login). */
+export function toAssetRef(row: AssetRow, contentUrl: ContentUrl = assetContentUrl): AssetRef {
+  const id = encodeId(row.id);
+  return { id, mimeType: row.mimeType, contentUrl: contentUrl(id) };
 }
 
 /** `publication` undefined = left out (lists, other teachers, public copies), null = never published. */

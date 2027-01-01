@@ -1,10 +1,13 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import {
+  zAddProblemAttachmentBody,
   zAddSetChildBody,
   zCreateProblemBody,
   zReorderSetChildBody,
+  zUpdateProblemAttachmentBody,
   zUpdateProblemBody,
+  type AddAttachmentRequest,
   type AddChildRequest,
   type ReorderChildRequest,
   type ProblemCreate,
@@ -12,6 +15,7 @@ import {
   type ProblemList,
   type ProblemPage,
   type ProblemPatch,
+  type UpdateAttachmentRequest,
 } from '@matematika/contracts';
 import { CurrentUser, type CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ParseIdPipe } from '../../../common/pipes/parse-id.pipe.js';
@@ -113,6 +117,39 @@ export class ProblemsController {
     const { accepted, problem } = await this.problems.removeSetChild(user, id, childId, ifMatch);
     res.status(accepted ? 202 : 200);
     return problem;
+  }
+
+  /** addProblemAttachment – author only, an image from their own library. 200 with the whole problem. */
+  @Post(':id/attachments')
+  @HttpCode(200)
+  async addAttachment(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id', ParseIdPipe) id: number,
+    @Body(new ZodValidationPipe(zAddProblemAttachmentBody)) body: AddAttachmentRequest,
+  ): Promise<ProblemDetail> {
+    return this.problems.addAttachment(user, id, body);
+  }
+
+  /** updateProblemAttachment – author only: move and/or resize. 200 with the whole problem. */
+  @Patch(':id/attachments/:assetId')
+  async updateAttachment(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('assetId', ParseIdPipe) assetId: number,
+    @Body(new ZodValidationPipe(zUpdateProblemAttachmentBody)) body: UpdateAttachmentRequest,
+  ): Promise<ProblemDetail> {
+    return this.problems.updateAttachment(user, id, assetId, body);
+  }
+
+  /** removeProblemAttachment – author only; the lock travels in If-Match. 200 with the whole problem. */
+  @Delete(':id/attachments/:assetId')
+  async removeAttachment(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('assetId', ParseIdPipe) assetId: number,
+    @Headers('if-match') ifMatch: string | undefined,
+  ): Promise<ProblemDetail> {
+    return this.problems.removeAttachment(user, id, assetId, ifMatch);
   }
 
   /** dissolveSet – author only, only on a set. */
