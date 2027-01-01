@@ -5,6 +5,8 @@ import { useAuthStore } from '@/features/auth/stores/authStore'
 import { useUserProblemsStore } from '@/features/editor/stores/userProblems'
 import type { Sqid } from '@/features/editor/types'
 
+import { printComponent } from '../../../../shared/lib/printComponent'
+
 import { toWorksheetDraft, worksheetsApi } from '../api/worksheetsApi'
 import { authorName } from '../lib/formatAuthor'
 import { createEmptyWorksheetDraft } from '../lib/createEmptyWorksheetDraft'
@@ -12,6 +14,7 @@ import type { WorksheetDetail, WorksheetDraft } from '../types'
 import WorksheetDifficultyPicker from './WorksheetDifficultyPicker.vue'
 import WorksheetOptionSelect from './WorksheetOptionSelect.vue'
 import WorksheetPaper from './WorksheetPaper.vue'
+import WorksheetShareModal from './WorksheetShareModal.vue'
 import WorksheetSwitch from './WorksheetSwitch.vue'
 
 // The window on the /worksheets page: the details of one worksheet (or of a new
@@ -42,7 +45,7 @@ const draft = reactive<WorksheetDraft>(createEmptyWorksheetDraft())
 const status = ref<'loading' | 'ready' | 'error'>('ready')
 const error = ref<string | null>(null)
 const isSaving = ref(false)
-const shareHint = ref(false)
+const isSharing = ref(false)
 
 const isNew = computed(() => props.worksheetId === null)
 
@@ -89,6 +92,17 @@ const previewCaption = computed(() => {
   return `${pageCount.value} stran`
 })
 
+// ---------- printing ----------
+// Prints what the preview shows, unsaved changes included.
+
+function print() {
+  void printComponent(
+    WorksheetPaper,
+    { title: draft.name, problems: draft.problems, layout: draft.layout },
+    draft.name,
+  )
+}
+
 // ---------- loading ----------
 
 // What the fields looked like when the window opened, to tell if anything changed.
@@ -112,7 +126,7 @@ async function prepare() {
 
   error.value = null
   isSaving.value = false
-  shareHint.value = false
+  isSharing.value = false
 
   if (props.worksheetId === null) {
     Object.assign(draft, createEmptyWorksheetDraft())
@@ -326,8 +340,7 @@ async function submit(after: 'close' | 'edit') {
 
       <footer class="modal__footer">
         <div v-if="status === 'ready'" class="modal__share">
-          <!-- PLACEHOLDER: sharing is not finished. Wire the click up when it is. -->
-          <button type="button" class="btn share" @click="shareHint = true">
+          <button type="button" class="btn share" :disabled="!draft.id" @click="isSharing = true">
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="3.5" r="1.8" />
               <circle cx="4" cy="8" r="1.8" />
@@ -337,8 +350,15 @@ async function submit(after: 'close' | 'edit') {
             Sdílet list
           </button>
 
-          <span v-if="shareHint" class="share__hint" role="status">
-            Sdílení zatím připravujeme.
+          <button type="button" class="btn share" :disabled="!draft.problems.length" @click="print">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 6V2h7v4M4.5 12H2.5V6h11v6h-2M4.5 9.5h7V14h-7z" />
+            </svg>
+            Tisk
+          </button>
+
+          <span v-if="!draft.id" class="share__hint">
+            Nejdřív list uložte.
           </span>
         </div>
 
@@ -355,12 +375,19 @@ async function submit(after: 'close' | 'edit') {
             :disabled="!canContinue"
             @click="submit('edit')"
           >
-            Pokračovat
+            Upravit
           </button>
         </div>
       </footer>
     </div>
   </dialog>
+
+  <WorksheetShareModal
+    v-if="draft.id"
+    v-model:open="isSharing"
+    :worksheet-id="draft.id"
+    :worksheet-name="draft.name"
+  />
 </template>
 
 <style scoped>
@@ -537,11 +564,17 @@ async function submit(after: 'close' | 'edit') {
   font-weight: 700;
 }
 
+/* Okruhy and štítky each on their own line. */
 .field__row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem 0.75rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.field__row > * {
+  max-width: 100%;
 }
 
 .field__input {

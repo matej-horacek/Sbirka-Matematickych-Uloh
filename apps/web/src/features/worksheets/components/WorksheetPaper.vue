@@ -247,4 +247,32 @@ onBeforeUnmount(() => {
   color: #4a585f;
   font-size: 0.8rem;
 }
+
+/* On paper: one sheet per page and nothing else. */
+@media print {
+  .paper__measurer,
+  .paper__caption {
+    display: none;
+  }
+
+  .paper__stack {
+    display: block;
+    zoom: 1 !important; /* overrides the inline screen zoom */
+  }
+
+  .paper__page {
+    display: block;
+    break-after: page;
+  }
+
+  .paper__page:last-child {
+    break-after: auto;
+  }
+
+  /* No min-height: a rounding error would add an empty page. */
+  .sheet {
+    min-height: 0;
+    box-shadow: none;
+  }
+}
 </style>

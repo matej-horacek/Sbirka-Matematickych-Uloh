@@ -1,0 +1,31 @@
+/* Used by lib/printComponent.ts. */
+
+/* On screen: laid out (so it can be measured), but far out of sight. */
+.print-root {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  width: 230mm; /* wider than A4, so nothing gets scaled down */
+}
+
+@media print {
+  body:has(> .print-root) {
+    min-height: 0;
+    background: #fff;
+  }
+
+  body:has(> .print-root) > :not(.print-root) {
+    display: none !important;
+  }
+
+  body > .print-root {
+    position: static;
+    width: auto;
+  }
+}
+
+/* No browser margin: the sheet has its own, and the date and URL are left out. */
+@page {
+  size: A4;
+  margin: 0;
+}
