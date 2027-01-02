@@ -46,7 +46,7 @@ Everything is a row in `problem`. A set is not a separate entity: it is a proble
 | `content_schema_version` | format version of the content | not exposed | nothing yet [schema] |
 | `created_at`, `updated_at` | timestamps (`updated_at` via `@updatedAt`) | `createdAt`, `updatedAt` | any write to the row |
 | `deleted_at` | soft delete; the row is invisible everywhere | — | delete, dissolve (the parent) |
-| `problem_tag`, `problem_chapter` | tags and chapters, sorted by name with Czech collation | `tags`, `chapters` | create, PATCH (replaces the whole list), copy |
+| `problem_tag`, `problem_chapter` | tags and chapters, sorted by name with Czech collation | `tags`, `chapters` (personal ones only for their owner, D-69) | create, PATCH (replaces the whole list), copy, deleting a personal tag or chapter |
 
 ## 3. The three counters
 

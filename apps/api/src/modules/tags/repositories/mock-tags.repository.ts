@@ -17,4 +17,22 @@ export class MockTagsRepository implements TagsRepository {
   async findByIds(ids: number[]): Promise<TagRow[]> {
     return this.db.tags.filter((t) => ids.includes(t.id));
   }
+
+  async insert(ownerId: number, name: string): Promise<TagRow> {
+    const row: TagRow = { id: this.db.newTagId(), name, isGlobal: false, ownerId };
+    this.db.tags.push(row);
+    return row;
+  }
+
+  async rename(id: number, name: string): Promise<TagRow> {
+    const row = this.db.tags.find((t) => t.id === id)!;
+    row.name = name;
+    this.db.sortAllRelations();
+    return row;
+  }
+
+  async remove(id: number): Promise<void> {
+    this.db.tags = this.db.tags.filter((t) => t.id !== id);
+    for (const row of [...this.db.problems, ...this.db.worksheets]) row.tagIds = row.tagIds.filter((t) => t !== id);
+  }
 }

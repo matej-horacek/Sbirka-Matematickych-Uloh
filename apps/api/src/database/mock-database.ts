@@ -282,6 +282,8 @@ export class MockDatabase {
   problemRevisions: ProblemRevisionRow[] = [];
   publishRequests: PublishRequestRow[] = [];
   moderationLog: ModerationLogRow[] = [];
+  private nextTagId = 1;
+  private nextChapterId = 1;
   private nextProblemId = 1;
   private nextWorksheetId = 1;
   private nextUserId = 1;
@@ -303,9 +305,16 @@ export class MockDatabase {
     this.worksheets = data.worksheets;
     this.worksheetProblems = data.worksheetProblems;
     this.problemPublications = data.problemPublications;
+    this.nextTagId = Math.max(0, ...this.tags.map((t) => t.id)) + 1;
+    this.nextChapterId = Math.max(0, ...this.chapters.map((c) => c.id)) + 1;
     this.nextProblemId = Math.max(0, ...this.problems.map((p) => p.id)) + 1;
     this.nextWorksheetId = Math.max(0, ...this.worksheets.map((w) => w.id)) + 1;
     this.nextUserId = Math.max(0, ...this.users.map((u) => u.id)) + 1;
+    this.sortAllRelations();
+  }
+
+  /** After a tag or chapter is renamed, its place in every list may change. */
+  sortAllRelations(): void {
     for (const p of this.problems) this.sortRelations(p);
     for (const w of this.worksheets) this.sortRelations(w);
   }
@@ -332,6 +341,14 @@ export class MockDatabase {
 
   newRefreshTokenId(): number {
     return this.nextRefreshTokenId++;
+  }
+
+  newTagId(): number {
+    return this.nextTagId++;
+  }
+
+  newChapterId(): number {
+    return this.nextChapterId++;
   }
 
   newProblemId(): number {

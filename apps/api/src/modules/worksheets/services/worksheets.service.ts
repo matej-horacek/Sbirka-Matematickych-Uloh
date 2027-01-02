@@ -67,7 +67,7 @@ export class WorksheetsService {
       q.page,
       q.limit,
     );
-    const lk = await this.lookups(rows);
+    const lk = await this.lookups(rows, user.id);
     return { items: rows.map((r) => toListItem(r, lk)), meta: { page: q.page, limit: q.limit, total } };
   }
 
@@ -356,8 +356,8 @@ export class WorksheetsService {
     const items = ids.flatMap((pid) => problems.get(pid) ?? []); // deleted problems are left out
     return toSharedWorksheet(row, items, {
       users: await this.users.refsByIds([row.authorId]),
-      tags: await this.tags.refsByIds(row.tagIds),
-      chapters: await this.chapters.refsByIds(row.chapterIds),
+      tags: await this.tags.refsByIds(row.tagIds, null),
+      chapters: await this.chapters.refsByIds(row.chapterIds, null),
     });
   }
 
@@ -401,7 +401,7 @@ export class WorksheetsService {
     const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
     const details = await this.problems.detailsByIds(user, ids);
     const items = ids.flatMap((pid) => details.get(pid) ?? []); // deleted problems are left out
-    return toDetail(row, items, await this.lookups([row]), user.id, await this.publication(row, user));
+    return toDetail(row, items, await this.lookups([row], user.id), user.id, await this.publication(row, user));
   }
 
   /** The `publication` block: only for the author of a working worksheet (undefined otherwise). */
@@ -414,8 +414,11 @@ export class WorksheetsService {
     return toPublication(link, publicCopy, isUpToDate(row.updatedAt, link.updatedAt));
   }
 
-  /** Batch-loads everything the mapper needs: one lookup per related table. */
-  private async lookups(rows: WorksheetRow[]): Promise<WorksheetLookups> {
+  /**
+   * Batch-loads everything the mapper needs: one lookup per related table.
+   * `viewerId` decides which personal tags and chapters are included.
+   */
+  private async lookups(rows: WorksheetRow[], viewerId: number): Promise<WorksheetLookups> {
     const links = await this.repo.findItems(rows.map((r) => r.id));
     const live = await this.problems.liveIds(links.map((l) => l.problemId));
     const itemCounts = new Map<number, number>();
@@ -424,8 +427,8 @@ export class WorksheetsService {
     }
     return {
       users: await this.users.refsByIds(rows.map((r) => r.authorId)),
-      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds)),
-      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds)),
+      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds), viewerId),
+      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds), viewerId),
       itemCounts,
     };
   }

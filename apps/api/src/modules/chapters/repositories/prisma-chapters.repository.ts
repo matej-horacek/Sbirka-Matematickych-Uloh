@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service.js';
 import type {ChapterRow} from '../../../database/mock-database.js';
-import type { ChaptersRepository } from './chapters.repository.js';
+import type { ChaptersRepository, NewChapter } from './chapters.repository.js';
 import type {chapter} from '../../../generated/prisma/client.js';
 
 
@@ -52,6 +52,30 @@ export class PrismaChaptersRepository implements ChaptersRepository {
       where: {deleted_at: null},
     });
     return rows.map(toChapterRow);
+  }
+
+  async insert(data: NewChapter): Promise<ChapterRow> {
+    return toChapterRow(
+      await this.prisma.db.chapter.create({
+        data: { name: data.name, is_global: false, author_id: data.ownerId, parent_id: data.parentId },
+      }),
+    );
+  }
+
+  async update(id: number, data: { name: string; parentId: number | null }): Promise<ChapterRow> {
+    return toChapterRow(
+      await this.prisma.db.chapter.update({ where: { id }, data: { name: data.name, parent_id: data.parentId } }),
+    );
+  }
+
+  /** Soft delete; the children move and the links go in the same transaction. */
+  async remove(id: number, childrenTo: number | null): Promise<void> {
+    await this.prisma.inTransaction(async (tx) => {
+      await tx.chapter.updateMany({ where: { parent_id: id }, data: { parent_id: childrenTo } });
+      await tx.problem_chapter.deleteMany({ where: { chapter_id: id } });
+      await tx.worksheet_chapter.deleteMany({ where: { chapter_id: id } });
+      await tx.chapter.update({ where: { id }, data: { deleted_at: new Date() } });
+    });
   }
 }
 /*

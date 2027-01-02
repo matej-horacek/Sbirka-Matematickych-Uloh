@@ -40,6 +40,23 @@ export class PrismaTagsRepository implements TagsRepository {
     });
     return rows.map(toTagRow);
   }
+
+  async insert(ownerId: number, name: string): Promise<TagRow> {
+    return toTagRow(await this.prisma.db.tag.create({ data: { name, is_global: false, author_id: ownerId } }));
+  }
+
+  async rename(id: number, name: string): Promise<TagRow> {
+    return toTagRow(await this.prisma.db.tag.update({ where: { id }, data: { name } }));
+  }
+
+  /** The foreign keys are NO ACTION, so the links go first. The tag table has no deleted_at: a real delete. */
+  async remove(id: number): Promise<void> {
+    await this.prisma.inTransaction(async (tx) => {
+      await tx.problem_tag.deleteMany({ where: { tag_id: id } });
+      await tx.worksheet_tag.deleteMany({ where: { tag_id: id } });
+      await tx.tag.delete({ where: { id } });
+    });
+  }
 }
 
 export function toTagRow(t: tag): TagRow{

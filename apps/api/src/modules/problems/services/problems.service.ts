@@ -90,7 +90,7 @@ export class ProblemsService {
       q.page,
       q.limit,
     );
-    const lk = await this.lookups(rows);
+    const lk = await this.lookups(rows, user.id);
     return { items: rows.map((r) => toListItem(r, lk)), meta: { page: q.page, limit: q.limit, total } };
   }
 
@@ -211,7 +211,7 @@ export class ProblemsService {
     const children = await this.repo.findChildren(row.id);
     if (!children.length) throw ApiError.conflict(ErrorCode.NOT_A_SET, 'This problem is not a set.');
     const freed = await this.sets.dissolve(row, children);
-    const lk = await this.lookups(freed);
+    const lk = await this.lookups(freed, user.id);
     return { items: freed.map((r) => toListItem(r, lk)) };
   }
 
@@ -400,7 +400,7 @@ export class ProblemsService {
     }
     const all = rows.flatMap((r) => [r.row, ...r.children]);
     const lk = {
-      ...(await this.lookups(all)),
+      ...(await this.lookups(all, null)),
       attachments: await this.attachments.byProblemIds(
         all.map((r) => r.id),
         contentUrl,
@@ -470,7 +470,7 @@ export class ProblemsService {
     const children = await this.repo.findChildren(row.id);
     const rows = [row, ...children];
     const lk = {
-      ...(await this.lookups(rows)),
+      ...(await this.lookups(rows, user.id)),
       attachments: await this.attachments.byProblemIds(rows.map((r) => r.id)),
     };
     return toDetail(row, children, lk, user.id, await this.publication(row, user));
@@ -499,12 +499,15 @@ export class ProblemsService {
     return toPublication(link, publicCopy, isUpToDate(row.updatedAt, link.updatedAt));
   }
 
-  /** Batch-loads everything the mapper needs: one lookup per related table. */
-  private async lookups(rows: ProblemRow[]): Promise<ProblemLookups> {
+  /**
+   * Batch-loads everything the mapper needs: one lookup per related table.
+   * `viewerId` decides which personal tags and chapters are included (null = a student).
+   */
+  private async lookups(rows: ProblemRow[], viewerId: number | null): Promise<ProblemLookups> {
     return {
       users: await this.users.refsByIds(rows.map((r) => r.authorId)),
-      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds)),
-      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds)),
+      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds), viewerId),
+      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds), viewerId),
       licenses: await this.licenses.refsByIds(
         rows.flatMap((r) => (r.source.licenseId === null ? [] : [r.source.licenseId])),
       ),
