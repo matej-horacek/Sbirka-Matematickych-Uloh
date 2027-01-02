@@ -77,7 +77,7 @@ describe('images in the text of a problem', () => {
       const [a, b] = [await upload(), await upload()];
       const p = await createProblem(api, 'jan', { assignment: img(a) });
       const url = (id: string) => `/problems/${p.id}/attachments/${id}`;
-      expectError(await api.as('jan').patch(url(a), { lockVersion: 1, size: 'L' }), 400, 'VALIDATION_FAILED');
+      expectError(await api.as('jan').patch(url(a), { lockVersion: 1, afterId: null }), 400, 'VALIDATION_FAILED');
       expectError(await api.as('jan').delete(url(a)).set('If-Match', '"1"'), 400, 'VALIDATION_FAILED');
 
       await api.as('jan').post(`/problems/${p.id}/attachments`, { lockVersion: 1, assetId: b }).expect(200);

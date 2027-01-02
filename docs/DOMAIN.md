@@ -1,7 +1,7 @@
 # Problem domain: how problems work
 
 This file describes the problem model as it stands on 2027-01-01 (a short overview is in `Doc.md`): what each property means, which operation changes it, and which operations write to rows other than the one in the request.
-Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (4.8.0) and the database is `schema.prisma`.
+Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (5.0.0) and the database is `schema.prisma`.
 
 Every rule carries a tag:
 
@@ -205,7 +205,7 @@ A worksheet is the author's ordered list of problems to print or hand out. Only 
 ## 10. Images (assets)
 
 - An `asset` is a row in the uploader's library that points to a stored file. PNG, JPEG, WebP or GIF; hidden data such as the GPS location is removed on upload. [code, D-52]
-- It is shown with a problem through an `attachment` row (place, size, order). Only images from your own library can be attached. [code]
+- An `attachment` row says that a problem uses an image. One attached by the teacher (`BELOW`) is shown below the problem, in the chosen order. Only images from your own library can be attached. [code, D-71]
 - Publishing a problem publishes its attached images. Copies and public copies share the same stored file, so a file may only be deleted when no asset uses it. [code, D-58]
 - An image can also be in the text: `![...](img:<id>)`. Every save checks that it is from your library and links it with the placement `INLINE`, so it is published, copied and shown to students like an attached one. Copies get their own ids in the text. [code, D-68]
 - Whoever can see a problem can see its images. Students don't get the ones that are only in the result. [code, D-70]

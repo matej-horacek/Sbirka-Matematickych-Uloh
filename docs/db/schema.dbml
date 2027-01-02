@@ -34,7 +34,6 @@ Table attachment {
   asset_id Int [not null]
   position String [not null]
   placement attachment_placement [not null, default: 'BELOW']
-  size attachment_size [not null, default: 'M']
 
   indexes {
     (problem_id, asset_id) [pk]
@@ -403,14 +402,7 @@ Enum asset_type {
 
 Enum attachment_placement {
   BELOW
-  RIGHT
   INLINE
-}
-
-Enum attachment_size {
-  S
-  M
-  L
 }
 
 Enum audit_target_type {

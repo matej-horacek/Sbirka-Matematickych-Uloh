@@ -52,8 +52,7 @@ const sameAttachments = (a: AttachmentData[], b: AttachmentData[]) =>
     (x, i) =>
       x.assetId === b[i].assetId &&
       x.position === b[i].position &&
-      x.placement === b[i].placement &&
-      x.size === b[i].size,
+      x.placement === b[i].placement,
   );
 
 /** A set's version also goes up when one of its children changed content (`childChanged`). */

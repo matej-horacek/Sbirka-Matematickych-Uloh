@@ -387,7 +387,6 @@ export class PrismaProblemsRepository implements ProblemsRepository {
         assetId: a.asset_id,
         position: a.position,
         placement: a.placement,
-        size: a.size,
       }))
       .sort((a, b) => a.problemId - b.problemId || comparePositions(a.position, b.position));
   }
@@ -426,7 +425,6 @@ export class PrismaProblemsRepository implements ProblemsRepository {
             asset_id: r.assetId,
             position: r.position,
             placement: r.placement,
-            size: r.size,
           })),
         });
       }

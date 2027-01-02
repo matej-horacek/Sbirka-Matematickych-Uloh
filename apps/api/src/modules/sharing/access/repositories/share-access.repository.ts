@@ -3,7 +3,7 @@ export const SHARE_ACCESS_REPOSITORY = Symbol('SHARE_ACCESS_REPOSITORY');
 /** One problem that uses an image. `assignment` tells whether an INLINE image is there or only in the result. */
 export interface ImageUse {
   problemId: number;
-  placement: 'BELOW' | 'RIGHT' | 'INLINE';
+  placement: 'BELOW' | 'INLINE';
   assignment: string;
 }
 

@@ -19,7 +19,7 @@ const problem: ProblemSnapshot = {
   tagIds: [1, 2],
   chapterIds: [3],
   children: [10, 11],
-  attachments: [{ assetId: 5, position: 'a0', placement: 'BELOW', size: 'M' }],
+  attachments: [{ assetId: 5, position: 'a0', placement: 'BELOW' }],
 };
 
 describe('problemChange (D-57)', () => {
@@ -42,7 +42,7 @@ describe('problemChange (D-57)', () => {
     ['children order', { children: [11, 10] }],
     ['a child removed', { children: [10] }],
     ['an image moved', { attachments: [{ ...problem.attachments[0], position: 'a1' }] }],
-    ['an image resized', { attachments: [{ ...problem.attachments[0], size: 'L' as const }] }],
+    ['an image moved into the text', { attachments: [{ ...problem.attachments[0], placement: 'INLINE' as const }] }],
     ['an image removed', { attachments: [] }],
   ])('%s → content', (_, patch) => {
     expect(problemChange({ ...problem, ...patch }, problem)).toBe('content');

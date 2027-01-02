@@ -28,6 +28,10 @@ info:
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 5.0.0 (2027-01-02): **breaking**, simpler attachments (D-71). An attached image is shown below the problem; images
+      in the text have their own width and alignment. `size` is gone everywhere, and the placement RIGHT too:
+      `placement` is only returned (BELOW or INLINE), never sent. PATCH /problems/{id}/attachments/{assetId}
+      only moves an image, so `afterId` is required. The planned worksheet endpoints follow the same shape.
     - 4.8.0 (2027-01-02): a teacher share opens everything the item shows (D-70), as student links do: a worksheet
       its problems, a set its parts, and all of them their images (GET /problems/{id}, /assets/{id} and
       /assets/{id}/content answered 404 before). An image seen through a share is sent with `no-cache`.
@@ -124,7 +128,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 4.8.0
+  version: 5.0.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -1113,7 +1117,7 @@ paths:
           $ref: '#/components/responses/Conflict'
   /problems/{id}/attachments:
     post:
-      summary: Attach an image to a problem
+      summary: Attach an image below a problem
       operationId: addProblemAttachment
       tags:
         - Attachments
@@ -1123,7 +1127,7 @@ paths:
         A set child gets images through its own id and its own lockVersion.
         `assetId` must be an image from your own library. One image can be on a problem only once.
         Position with `afterId`: missing = at the end, null = first, an assetId = right after that image.
-        `placement` defaults to BELOW, `size` to M.
+        It is shown below the problem. To show an image inside the text, write it into the text instead.
         Raises lockVersion and version. Returns the whole problem.
         Codes: 400 VALIDATION_FAILED (unknown afterId); 403 FORBIDDEN; 404 NOT_FOUND (the problem,
         or an image not in your library); 409 LOCK_MISMATCH, ALREADY_ATTACHED.
@@ -1137,11 +1141,11 @@ paths:
               $ref: '#/components/schemas/AddAttachmentRequest'
             examples:
               toEnd:
-                summary: Attach at the end with the defaults (BELOW, M)
+                summary: Attach at the end
                 value: { lockVersion: 3, assetId: m4Pq7 }
-              rightSmallFirst:
-                summary: Attach as the first image, small, right of the text
-                value: { lockVersion: 3, assetId: m4Pq7, afterId: null, placement: RIGHT, size: S }
+              first:
+                summary: Attach as the first image
+                value: { lockVersion: 3, assetId: m4Pq7, afterId: null }
       responses:
         '200':
           description: Attached. Returns the whole problem.
@@ -1161,16 +1165,15 @@ paths:
           $ref: '#/components/responses/Conflict'
   /problems/{id}/attachments/{assetId}:
     patch:
-      summary: Move or resize an image in a problem
+      summary: Move an image below a problem
       operationId: updateProblemAttachment
       tags:
         - Attachments
       description: |
         Who: the author only, on their working problem (as for adding).
-        Send lockVersion and at least one of `afterId`, `placement`, `size`.
-        `afterId`: null = first, an assetId = right after that image.
+        Changes the order of the images. `afterId`: null = first, an assetId = right after that image.
         Raises lockVersion and version. Returns the whole problem.
-        Codes: 400 VALIDATION_FAILED (nothing to change, unknown afterId or the image itself);
+        Codes: 400 VALIDATION_FAILED (missing or unknown afterId, the image itself, or an INLINE image);
         403 FORBIDDEN; 404 NOT_FOUND (the problem, or assetId not attached to it); 409 LOCK_MISMATCH.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -1182,9 +1185,6 @@ paths:
             schema:
               $ref: '#/components/schemas/UpdateAttachmentRequest'
             examples:
-              resize:
-                summary: Make it large
-                value: { lockVersion: 4, size: L }
               moveFirst:
                 summary: Move to first
                 value: { lockVersion: 4, afterId: null }
@@ -1755,7 +1755,7 @@ paths:
           $ref: '#/components/responses/Conflict'
   /worksheets/{id}/attachments/{assetId}:
     patch:
-      summary: Move or resize an image in a worksheet
+      summary: Move an image below a worksheet
       operationId: updateWorksheetAttachment
       x-status: planned
       tags:
@@ -1774,7 +1774,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateAttachmentRequest'
-            example: { lockVersion: 4, placement: RIGHT }
+            example: { lockVersion: 4, afterId: null }
       responses:
         '200':
           description: Updated. Returns the whole worksheet.
@@ -3818,25 +3818,18 @@ components:
         id: {$ref: '#/components/schemas/Sqid'}
         mimeType: {type: string, enum: [image/png, image/jpeg, image/webp, image/gif]}
         contentUrl: {type: string, example: /api/v1/assets/m4Pq7/content}
-    AttachmentPlacement:
-      type: string
-      enum: [BELOW, RIGHT]
-      description: Where the image sits next to the text.
-    AttachmentSize:
-      type: string
-      enum: [S, M, L]
-      description: Display size of the image.
     Attachment:
       description: One image shown in a problem or worksheet.
       type: object
-      required: [asset, placement, size]
+      required: [asset, placement]
       properties:
         asset: {$ref: '#/components/schemas/AssetRef'}
         placement:
           type: string
-          enum: [BELOW, RIGHT, INLINE]
-          description: INLINE = shown inside the text (`img:<id>`), so don't show it again next to it.
-        size: {$ref: '#/components/schemas/AttachmentSize'}
+          enum: [BELOW, INLINE]
+          description: |
+            BELOW = attached by the author, shown below the problem.
+            INLINE = shown inside the text (`img:<id>`), so don't show it again below it.
     AddAttachmentRequest:
       type: object
       required: [lockVersion, assetId]
@@ -3853,19 +3846,9 @@ components:
           nullable: true
           example: k3Lm9
           description: Where to put it. Missing = at the end. null = first. An assetId = right after that image.
-        placement:
-          allOf:
-            - $ref: '#/components/schemas/AttachmentPlacement'
-          default: BELOW
-        size:
-          allOf:
-            - $ref: '#/components/schemas/AttachmentSize'
-          default: M
     UpdateAttachmentRequest:
       type: object
-      required: [lockVersion]
-      minProperties: 2
-      description: lockVersion plus at least one of afterId, placement, size; otherwise 400 VALIDATION_FAILED.
+      required: [lockVersion, afterId]
       properties:
         lockVersion:
           type: integer
@@ -3875,8 +3858,6 @@ components:
           nullable: true
           example: k3Lm9
           description: null = first. An assetId = right after that image.
-        placement: {$ref: '#/components/schemas/AttachmentPlacement'}
-        size: {$ref: '#/components/schemas/AttachmentSize'}
     UserRef:
       type: object
       required: [id, displayName]

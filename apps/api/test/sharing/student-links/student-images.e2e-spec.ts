@@ -62,7 +62,6 @@ describe('images in a shared worksheet', () => {
         {
           asset: { id: img.id, mimeType: 'image/png', contentUrl: urlOf(code, img.id) },
           placement: 'BELOW',
-          size: 'M',
         },
       ]);
       const res = await load(shown.attachments[0].asset.contentUrl).expect(200);

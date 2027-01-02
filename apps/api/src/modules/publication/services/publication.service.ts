@@ -462,7 +462,6 @@ export class PublicationService {
         assetId,
         position: row.position,
         placement: row.placement,
-        size: row.size,
       });
     }
     const text = {
@@ -693,7 +692,6 @@ export class PublicationService {
         assetId: a.assetId,
         position: a.position,
         placement: a.placement,
-        size: a.size,
       })),
     };
   }
@@ -734,7 +732,7 @@ function problemPrint(node: ProblemNode): object {
     tags: sorted(p.tagIds),
     chapters: sorted(p.chapterIds),
     source: { ...p.source, licenseId: node.licenseId },
-    attachments: node.attachments.map(({ row, asset }) => [row.position, row.placement, row.size, assetPrint(asset)]),
+    attachments: node.attachments.map(({ row, asset }) => [row.position, row.placement, assetPrint(asset)]),
     children: node.children.map(problemPrint),
   };
 }

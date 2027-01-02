@@ -62,7 +62,6 @@ model attachment {
   asset_id   Int
   position   String               @db.VarChar(64)
   placement  attachment_placement @default(BELOW)
-  size       attachment_size      @default(M)
   asset      asset                @relation(fields: [asset_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   problem    problem              @relation(fields: [problem_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -552,16 +551,10 @@ enum asset_type {
 }
 
 enum attachment_placement {
+  /// Attached by the teacher, shown below the problem.
   BELOW
-  RIGHT
   /// In the problem's text (`img:<id>`); kept in step with the text on every save.
   INLINE
-}
-
-enum attachment_size {
-  S
-  M
-  L
 }
 
 enum audit_target_type {

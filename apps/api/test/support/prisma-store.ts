@@ -227,7 +227,6 @@ export class PrismaStoreProbe implements StoreProbe {
         assetId: a.asset_id,
         position: a.position,
         placement: a.placement,
-        size: a.size,
       }));
   }
 

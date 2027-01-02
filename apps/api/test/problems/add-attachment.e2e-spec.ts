@@ -28,7 +28,6 @@ describe('addProblemAttachment POST /problems/{id}/attachments', () => {
       {
         asset: { id: img, mimeType: 'image/png', contentUrl: `/api/v1/assets/${img}/content` },
         placement: 'BELOW',
-        size: 'M',
       },
     ];
     expect(res.body).toMatchObject({ id: p.id, lockVersion: 2, version: p.version + 1 });
@@ -37,16 +36,15 @@ describe('addProblemAttachment POST /problems/{id}/attachments', () => {
     await store.expectRecord('problems', p.id, { lockVersion: 2 });
   });
 
-  it('orders by afterId (missing = end, null = first, an image = right after it) and keeps placement and size', async () => {
+  it('orders by afterId (missing = end, null = first, an image = right after it)', async () => {
     const { api } = ctx();
     const p = await createProblem(api, 'eva');
     const [a, b, c, d] = [await upload(), await upload(), await upload(), await upload()];
-    await attach('eva', p.id, { lockVersion: 1, assetId: a, placement: 'RIGHT', size: 'S' }).expect(200);
+    await attach('eva', p.id, { lockVersion: 1, assetId: a }).expect(200);
     await attach('eva', p.id, { lockVersion: 2, assetId: b }).expect(200);
     await attach('eva', p.id, { lockVersion: 3, assetId: c, afterId: null }).expect(200);
     const res = await attach('eva', p.id, { lockVersion: 4, assetId: d, afterId: a }).expect(200);
     expect(assetIds(res.body)).toEqual([c, a, d, b]);
-    expect(res.body.attachments[1]).toMatchObject({ placement: 'RIGHT', size: 'S' });
   });
 
   it('a set child gets the image through its own id; the set shows it and its version goes up', async () => {
@@ -144,8 +142,6 @@ describe('addProblemAttachment POST /problems/{id}/attachments', () => {
     it.each([
       ['no assetId', { lockVersion: 1 }],
       ['no lockVersion', { assetId: unknownId }],
-      ['an unknown size', { lockVersion: 1, assetId: unknownId, size: 'XL' }],
-      ['an unknown placement', { lockVersion: 1, assetId: unknownId, placement: 'LEFT' }],
     ])('%s → 400', async (_name, body) => {
       const p = await createProblem(ctx().api, 'eva');
       expectError(await attach('eva', p.id, body), 400, 'VALIDATION_FAILED');

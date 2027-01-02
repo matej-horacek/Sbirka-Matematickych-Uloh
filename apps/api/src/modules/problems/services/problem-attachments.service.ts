@@ -25,10 +25,13 @@ const LOCK_MESSAGE = 'Someone saved this problem in between. Reload and try agai
 
 /** The rows in the given order, all renumbered (see common/utils/position.ts). */
 export function numbered(rows: Omit<AttachmentData, 'position'>[]): AttachmentData[] {
-  return rows.map((a, i) => ({ assetId: a.assetId, placement: a.placement, size: a.size, position: positionAt(i) }));
+  return rows.map((a, i) => ({ assetId: a.assetId, placement: a.placement, position: positionAt(i) }));
 }
 
-/** Images shown with a problem. */
+/**
+ * Images of a problem. The attachment table says which images a problem uses, so access checks, publishing and copying
+ * don't read texts. BELOW = attached by the teacher, shown below the problem; INLINE = in the text (D-71).
+ */
 @Injectable()
 export class ProblemAttachmentsService {
   constructor(
@@ -53,7 +56,7 @@ export class ProblemAttachmentsService {
       throw ApiError.conflict(ErrorCode.ALREADY_ATTACHED, 'This image is already attached to the problem.');
     }
 
-    const added = { assetId, placement: body.placement ?? 'BELOW', size: body.size ?? 'M' };
+    const added = { assetId, placement: 'BELOW' as const };
     // Missing = at the end.
     const insertAt = body.afterId === undefined ? existing.length : this.indexAfter(existing, body.afterId);
     const updated = await this.save(problem, [...existing.slice(0, insertAt), added, ...existing.slice(insertAt)]);
@@ -61,27 +64,16 @@ export class ProblemAttachmentsService {
     return updated;
   }
 
-  /** updateProblemAttachment: moves and/or resizes one image. Same preconditions and version rules as add(). */
+  /** updateProblemAttachment: moves one image. Same preconditions and version rules as add(). */
   async update(problem: ProblemRow, assetId: number, body: UpdateAttachmentRequest): Promise<ProblemRow> {
     const existing = await this.repo.findAttachments([problem.id]);
     const current = existing.find((a) => a.assetId === assetId);
     if (!current) throw ApiError.notFound();
     if (current.placement === 'INLINE') throw ApiError.badRequest(INLINE_MESSAGE);
-    if (body.afterId === undefined && body.placement === undefined && body.size === undefined) {
-      throw ApiError.badRequest('Send at least one of afterId, placement, size.');
-    }
 
-    const changed = {
-      ...current,
-      placement: body.placement ?? current.placement,
-      size: body.size ?? current.size,
-    };
-    let rows = existing.map((a) => (a === current ? changed : a));
-    if (body.afterId !== undefined) {
-      const rest = existing.filter((a) => a !== current); // so "after itself" is a 400 as well
-      const insertAt = this.indexAfter(rest, body.afterId);
-      rows = [...rest.slice(0, insertAt), changed, ...rest.slice(insertAt)];
-    }
+    const rest = existing.filter((a) => a !== current); // so "after itself" is a 400 as well
+    const insertAt = this.indexAfter(rest, body.afterId);
+    const rows = [...rest.slice(0, insertAt), current, ...rest.slice(insertAt)];
 
     const updated = body.lockVersion === problem.lockVersion ? await this.save(problem, rows) : null;
     if (!updated) throw this.lockMismatch();
@@ -117,7 +109,7 @@ export class ProblemAttachmentsService {
     const kept = existing.filter((a) => a.placement !== 'INLINE' || shown.includes(a.assetId));
     const added = shown.filter((id) => own.has(id) && !existing.some((a) => a.assetId === id));
     if (added.length === 0 && kept.length === existing.length) return;
-    const rows = [...kept, ...added.map((assetId) => ({ assetId, placement: 'INLINE' as const, size: 'M' as const }))];
+    const rows = [...kept, ...added.map((assetId) => ({ assetId, placement: 'INLINE' as const }))];
     await this.repo.replaceAttachments(problem.id, numbered(rows));
   }
 
@@ -134,7 +126,7 @@ export class ProblemAttachmentsService {
       const asset = assets.get(r.assetId);
       if (!asset) continue;
       const list = out.get(r.problemId) ?? [];
-      list.push({ asset: toAssetRef(asset, contentUrl), placement: r.placement, size: r.size });
+      list.push({ asset: toAssetRef(asset, contentUrl), placement: r.placement });
       out.set(r.problemId, list);
     }
     return out;

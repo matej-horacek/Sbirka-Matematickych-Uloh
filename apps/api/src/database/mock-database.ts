@@ -4,7 +4,6 @@ import {
   asset_status,
   audit_target_type,
   attachment_placement,
-  attachment_size,
   moderation_action,
   worksheet_citation_display,
 } from '../generated/prisma/enums.js';
@@ -179,8 +178,8 @@ export interface AttachmentRow {
   problemId: number;
   assetId: number;
   position: string;
-  placement: attachment_placement; // 'BELOW' | 'RIGHT'
-  size: attachment_size; // 'S' | 'M' | 'L'
+  /** BELOW = attached by the teacher, shown below the problem; INLINE = in the text, linked on every save (D-71). */
+  placement: attachment_placement;
 }
 
 /**
