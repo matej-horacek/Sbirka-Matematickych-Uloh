@@ -20,8 +20,6 @@ export interface WorksheetFilter {
 /** Data access for worksheets. Only queries, no decisions. Implementations: Mock…, Prisma… */
 export interface WorksheetsRepository {
   findById(id: number): Promise<WorksheetRow | undefined>;
-  /** Whether `userId` is a recipient of this worksheet's teacher share. */
-  isSharedWith(worksheetId: number, userId: number): Promise<boolean>;
   /** Global worksheets plus the user's own personal ones, sorted by name. */
   findByIds(ids: number[]): Promise<WorksheetRow[]>;
   findMany(filter: WorksheetFilter, page: number, limit: number): Promise<{ rows: WorksheetRow[]; total: number }>;

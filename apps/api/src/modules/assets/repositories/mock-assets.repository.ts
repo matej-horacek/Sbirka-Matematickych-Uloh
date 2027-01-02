@@ -47,20 +47,6 @@ export class MockAssetsRepository implements AssetsRepository {
     return { rows: matching.slice((page - 1) * limit, page * limit), total: matching.length };
   }
 
-  async findVisible(id: number, userId: number): Promise<AssetRow | undefined> {
-    const sharedWithMe = (assetId: number) => {
-      const share = this.db.teacherShares.find((s) => s.assetId === assetId);
-      return !!share && this.db.shareRecipients.some((r) => r.shareId === share.id && r.userId === userId);
-    };
-    const row = this.db.assets.find(
-      (a) =>
-        a.id === id &&
-        a.deletedAt === null &&
-        (a.uploadedBy === userId || a.publishStatus === 'PUBLISHED' || sharedWithMe(a.id)),
-    );
-    return row ? { ...row } : undefined;
-  }
-
   async findByIds(ids: number[]): Promise<AssetRow[]> {
     return this.db.assets.filter((a) => ids.includes(a.id) && a.deletedAt === null).map((a) => ({ ...a }));
   }

@@ -22,16 +22,18 @@ import type {
 import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
-import { decodeFilterIds } from '../../../common/utils/ids.js';
+import { decodeFilterIds, decodeId } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
 import { isUpToDate, isWorkingRow, WORKING_STATUSES } from '../../publication-links/domain/working-row.js';
 import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
 import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
+import { ShareAccessService } from '../../sharing/access/services/share-access.service.js';
 import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { contentFields } from '../domain/content-fields.js';
+import { isShownWithoutResult } from '../domain/problem-text.js';
 import { parentMayHaveResult } from '../domain/set-rules.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
 import type { ListProblemsQuery } from '../dto/list-problems.query.js';
@@ -70,6 +72,7 @@ export class ProblemsService {
     private readonly chapters: ChaptersService,
     private readonly licenses: LicensesService,
     private readonly links: PublicationLinksService,
+    private readonly shareAccess: ShareAccessService,
   ) {}
 
   // ---------- endpoints ----------
@@ -406,14 +409,15 @@ export class ProblemsService {
         contentUrl,
       ),
     };
+    // Students don't get the result, so not the images that are only there either.
+    for (const row of all) {
+      const shown = lk.attachments.get(row.id)?.filter((a) => {
+        const assetId = decodeId(a.asset.id);
+        return assetId !== null && isShownWithoutResult(assetId, a.placement, row.assignment);
+      });
+      if (shown) lk.attachments.set(row.id, shown);
+    }
     return new Map(rows.map(({ row, children }) => [row.id, toSharedProblem(row, children, lk)]));
-  }
-
-  /** Whether sharedViewsByIds(ids) shows this image, on a problem or on a part of a set. */
-  async sharedViewsShowImage(ids: number[], assetId: number): Promise<boolean> {
-    const shown: number[] = [];
-    for (const row of (await this.rowsByIds(ids)).values()) if (!(await this.isModerated(row))) shown.push(row.id);
-    return this.showsImage(shown, assetId);
   }
 
   /** Hidden by an admin: blocked itself (D-65), or its author is banned (D-66). */
@@ -421,7 +425,7 @@ export class ProblemsService {
     return row.publishStatus === 'BLOCKED' || this.users.isBanned(row.authorId);
   }
 
-  /** Whether one of these problems, or a part of one that is a set, has this image. */
+  /** Whether one of these problems, or a part of one that is a set, has this image (admin review). */
   async showsImage(ids: number[], assetId: number): Promise<boolean> {
     return this.repo.isAttachedWithin(assetId, ids);
   }
@@ -440,14 +444,16 @@ export class ProblemsService {
   }
 
   /**
-   * 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them). A banned
+   * 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them, also as a part of a shared set or worksheet). A banned
    * author's problems are hidden from others (D-66). Admins see every public copy, blocked ones too.
    */
   private async findVisible(user: CurrentUserData, id: number): Promise<ProblemRow> {
     const row = await this.repo.findById(id);
     if (!row) throw ApiError.notFound();
     if (user.role === 'ADMIN' && !isWorkingRow(row)) return row;
-    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, row.parentId, user.id));
+    const shared =
+      needsShareLookup(row, user.id) &&
+      (await this.shareAccess.isSharedWithTeacher({ type: 'PROBLEM', id: row.id }, user.id));
     if (!canView(row, user.id, shared)) throw ApiError.notFound();
     if (row.authorId !== user.id && (await this.users.isBanned(row.authorId))) throw ApiError.notFound();
     return row;

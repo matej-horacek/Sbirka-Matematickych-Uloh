@@ -21,6 +21,7 @@ import { ProblemsService } from '../../problems/services/problems.service.js';
 import { isUpToDate, isWorkingRow, WORKING_STATUSES } from '../../publication-links/domain/working-row.js';
 import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
 import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
+import { ShareAccessService } from '../../sharing/access/services/share-access.service.js';
 import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
@@ -46,6 +47,7 @@ export class WorksheetsService {
     private readonly tags: TagsService,
     private readonly chapters: ChaptersService,
     private readonly links: PublicationLinksService,
+    private readonly shareAccess: ShareAccessService,
     @Inject(TRANSACTION_RUNNER) private readonly tx: TransactionRunner,
   ) {}
 
@@ -361,12 +363,14 @@ export class WorksheetsService {
     });
   }
 
-  /** Whether sharedView(id) shows this image; undefined when the worksheet is deleted. */
-  async sharedViewShowsImage(id: number, assetId: number): Promise<boolean | undefined> {
+  /**
+   * Whether this worksheet shows the image; undefined when it is deleted or its author is banned. `withResults`
+   * false = as sharedView(id) shows it to students, true = with the results too (admin review).
+   */
+  async showsImage(id: number, assetId: number, options: { withResults: boolean }): Promise<boolean | undefined> {
     const row = await this.repo.findById(id);
     if (!row || (await this.users.isBanned(row.authorId))) return undefined;
-    const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
-    return this.problems.sharedViewsShowImage(ids, assetId);
+    return this.shareAccess.worksheetShowsImage(row.id, assetId, options);
   }
 
   /**
@@ -377,7 +381,9 @@ export class WorksheetsService {
     const row = await this.repo.findById(id);
     if (!row) throw ApiError.notFound();
     if (user.role === 'ADMIN' && !isWorkingRow(row)) return row;
-    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, user.id));
+    const shared =
+      needsShareLookup(row, user.id) &&
+      (await this.shareAccess.isSharedWithTeacher({ type: 'WORKSHEET', id: row.id }, user.id));
     if (!canView(row, user.id, shared)) throw ApiError.notFound();
     if (row.authorId !== user.id && (await this.users.isBanned(row.authorId))) throw ApiError.notFound();
     return row;

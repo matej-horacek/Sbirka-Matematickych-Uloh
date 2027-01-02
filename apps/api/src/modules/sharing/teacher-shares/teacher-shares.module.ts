@@ -8,7 +8,7 @@ import { TEACHER_SHARES_REPOSITORY } from './repositories/teacher-shares.reposit
 import { TeacherSharesService } from './services/teacher-shares.service.js';
 
 // Plan: apps/api/plans/2026-12-13-sharing-split.md. Share problems, worksheets and images with named teachers.
-// Content modules never import this module: they read the share tables directly for visibility (step 5).
+// Content modules never import this module: what a share opens is decided in ../access (D-70).
 @Module({
   imports: [UsersModule],
   controllers: [TeacherSharesController],

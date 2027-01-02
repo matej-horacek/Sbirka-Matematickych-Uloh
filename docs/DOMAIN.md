@@ -1,7 +1,7 @@
 # Problem domain: how problems work
 
 This file describes the problem model as it stands on 2027-01-01 (a short overview is in `Doc.md`): what each property means, which operation changes it, and which operations write to rows other than the one in the request.
-Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (4.6.0) and the database is `schema.prisma`.
+Decisions and their reasons are in `DECISIONS-11-1.md`; this file describes the result. The API contract is `openapi.yaml` (4.8.0) and the database is `schema.prisma`.
 
 Every rule carries a tag:
 
@@ -150,7 +150,7 @@ Editing never waits for review and never changes what is public. Only publishing
 
 ### 5.4 Who can see and change a problem
 
-- See: the author, everyone if it is `PUBLISHED`, and teachers it (or its set) is shared with. Admins also see withdrawn and blocked public copies, but not private work. [code]
+- See: the author, everyone if it is `PUBLISHED`, and teachers it is shared with, also through its set or a worksheet that holds it (section 11). Admins also see withdrawn and blocked public copies, but not private work. [code]
 - Change: only the author, and only the working row. Others get 404 on what they can't see and 403 on what they can. [code]
 - Only the author sees `status`, `version`, `lockVersion` and `originalId`. [code]
 
@@ -208,7 +208,7 @@ A worksheet is the author's ordered list of problems to print or hand out. Only 
 - It is shown with a problem through an `attachment` row (place, size, order). Only images from your own library can be attached. [code]
 - Publishing a problem publishes its attached images. Copies and public copies share the same stored file, so a file may only be deleted when no asset uses it. [code, D-58]
 - An image can also be in the text: `![...](img:<id>)`. Every save checks that it is from your library and links it with the placement `INLINE`, so it is published, copied and shown to students like an attached one. Copies get their own ids in the text. [code, D-68]
-- A teacher who was sent a problem or worksheet by a teacher share can't load its images yet; a copy of it works. [open]
+- Whoever can see a problem can see its images. Students don't get the ones that are only in the result. [code, D-70]
 - Not built: images on worksheets, cleaning up unused files.
 
 ## 11. Sharing
@@ -216,3 +216,4 @@ A worksheet is the author's ordered list of problems to print or hand out. Only 
 - **Teacher share**: named teachers can see a private problem, worksheet or image, and copy it. They can't edit it. [code]
 - **Student link**: anyone with the code opens a worksheet without an account and without results. It can expire or be revoked (410). [code]
 - Both show the working row as it is now, not the public copy. [code]
+- **Both open everything the item shows right now**: worksheet → its problems and sets → set parts → their images. Never upwards: a shared part doesn't open its set. Taking a problem out of a shared worksheet ends the access it gave. [code, D-70]

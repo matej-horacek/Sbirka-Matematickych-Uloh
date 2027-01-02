@@ -17,11 +17,6 @@ export class MockWorksheetsRepository implements WorksheetsRepository {
     return this.alive.find((p) => p.id === id);
   }
 
-  async isSharedWith(worksheetId: number, userId: number): Promise<boolean> {
-    const share = this.db.teacherShares.find((s) => s.worksheetId === worksheetId);
-    return !!share && this.db.shareRecipients.some((r) => r.shareId === share.id && r.userId === userId);
-  }
-
   async findByIds(ids: number[]): Promise<WorksheetRow[]> {
     return this.alive.filter((c) => ids.includes(c.id));
   }

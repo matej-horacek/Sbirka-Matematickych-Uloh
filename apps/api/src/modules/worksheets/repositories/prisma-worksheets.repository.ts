@@ -84,13 +84,6 @@ export class PrismaWorksheetsRepository implements WorksheetsRepository {
     return row ? toWorksheetRow(row) : undefined;
   }
 
-  async isSharedWith(worksheetId: number, userId: number): Promise<boolean> {
-    const count = await this.prisma.db.share_recipient.count({
-      where: { user_id: userId, share: { worksheet_id: worksheetId } },
-    });
-    return count > 0;
-  }
-
   async findByIds(ids: number[]): Promise<WorksheetRow[]> {
     const rows = await this.prisma.db.worksheet.findMany({
       where: {id: {in: ids}, deleted_at: null},

@@ -43,6 +43,11 @@ export function imageIdsIn(...texts: (string | null)[]): number[] {
   return [...new Set(images.flatMap((image) => (image.kind === 'library' ? [image.id] : [])))];
 }
 
+/** Whether someone who can't see the result sees this image: an INLINE one must be in the assignment (D-70). */
+export function isShownWithoutResult(assetId: number, placement: string, assignment: string): boolean {
+  return placement !== 'INLINE' || imageIdsIn(assignment).includes(assetId);
+}
+
 /** Points the images to other ids (a copy shows its own images). Ids that are not in `newIds` stay. */
 export function replaceImageIds(text: string, newIds: ReadonlyMap<number, number>): string {
   return text.replace(/\bimg:([A-Za-z0-9]+)/g, (whole, raw: string) => {

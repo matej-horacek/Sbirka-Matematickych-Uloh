@@ -19,6 +19,7 @@ import { cleanImage } from '../../../common/utils/clean-image.js';
 import { encodeId } from '../../../common/utils/ids.js';
 import { sourceForCopy } from '../../problems/domain/copy-rules.js';
 import { OWN_SOURCE } from '../../publication/domain/source-rules.js';
+import { ShareAccessService } from '../../sharing/access/services/share-access.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 
 /** What GET /assets/{id}/content sends: either "your cached copy is still good" or the file itself. */
@@ -42,6 +43,7 @@ export class AssetsService {
     @InjectDisk() private readonly disk: StorageDisk,
     private readonly links: PublicationLinksService,
     private readonly users: UsersService,
+    private readonly shareAccess: ShareAccessService,
   ) {}
 
   /**
@@ -134,9 +136,16 @@ export class AssetsService {
   /**
    * GET /assets/{id}/content. Same access rule as get(). A stored file never changes, so its sha256
    * is a stable ETag: when the browser already has it (If-None-Match), the file is not opened at all.
+   * `revocable`: seen only through a teacher share, which can end, so the browser must ask again each time.
    */
-  async content(user: CurrentUserData, id: number, ifNoneMatch: string | undefined): Promise<AssetContent> {
-    return this.open(await this.findVisible(user, id), ifNoneMatch);
+  async content(
+    user: CurrentUserData,
+    id: number,
+    ifNoneMatch: string | undefined,
+  ): Promise<{ content: AssetContent; revocable: boolean }> {
+    const row = await this.findVisible(user, id);
+    const revocable = isWorkingRow(row) && row.uploadedBy !== user.id;
+    return { content: await this.open(row, ifNoneMatch), revocable };
   }
 
   private async open(row: AssetRow, ifNoneMatch: string | undefined): Promise<AssetContent> {
@@ -237,16 +246,19 @@ export class AssetsService {
 
   // ---------- helpers ----------
 
-  /** The uploader's live image, a PUBLISHED public copy, or one shared with the caller; otherwise 404 (missing and foreign look the same). */
+  /**
+   * The uploader's live image, a PUBLISHED public copy, or one shared with the caller, also as a part of a shared
+   * problem, set or worksheet (D-70); otherwise 404 (missing and foreign look the same).
+   */
   private async findVisible(user: CurrentUserData, id: number): Promise<AssetRow> {
-    if (user.role === 'ADMIN') {
-      const publicCopy = (await this.rowsByIds([id])).get(id);
-      if (publicCopy && !isWorkingRow(publicCopy)) return publicCopy; // admins see blocked and withdrawn ones too
-    }
-    const row = await this.repo.findVisible(id, user.id);
+    const row = (await this.rowsByIds([id])).get(id);
     if (!row) throw ApiError.notFound();
-    if (row.uploadedBy !== user.id && (await this.users.isBanned(row.uploadedBy))) throw ApiError.notFound(); // D-66
-    return row;
+    if (row.uploadedBy === user.id) return row;
+    if (user.role === 'ADMIN' && !isWorkingRow(row)) return row; // admins see blocked and withdrawn ones too
+    if (await this.users.isBanned(row.uploadedBy)) throw ApiError.notFound(); // D-66
+    if (row.publishStatus === 'PUBLISHED') return row;
+    if (await this.shareAccess.isSharedWithTeacher({ type: 'ASSET', id: row.id }, user.id)) return row;
+    throw ApiError.notFound();
   }
 
   private async detail(row: AssetRow, user: CurrentUserData): Promise<Asset> {

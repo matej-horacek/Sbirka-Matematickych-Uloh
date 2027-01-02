@@ -106,14 +106,15 @@ describe('problems shared with a teacher', () => {
     });
   });
 
-  it('a problem inside a shared worksheet stays 404 on its own', async () => {
-    // Worksheet 1 holds Jan's private set and his private "circleWorking". Petr gets the worksheet, not the problems.
+  it('a problem inside a shared worksheet opens on its own too (D-70)', async () => {
+    // Worksheet 1 holds Jan's private set and his private "circleWorking". Petr gets only the worksheet.
     await as('jan')
       .post('/teacher-shares', { targetType: 'WORKSHEET', targetId: JANS_WS, recipientEmail: 'petr@example.test' })
       .expect(201);
     for (const id of [P.set, P.circleWorking]) {
-      expectError(await as('petr').get(`/problems/${id}`), 404, 'NOT_FOUND');
+      await as('petr').get(`/problems/${id}`).expect(200);
     }
+    expectError(await as('petr').get(`/problems/${P.textbook}`), 404, 'NOT_FOUND');
   });
 
   it('after the share is removed: 404 again, and the copy stays', async () => {

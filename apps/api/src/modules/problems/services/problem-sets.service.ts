@@ -6,6 +6,7 @@ import { ApiError } from '../../../common/errors/api-error.js';
 import { decodeId } from '../../../common/utils/ids.js';
 import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
+import { ShareAccessService } from '../../sharing/access/services/share-access.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
 import { PROBLEMS_REPOSITORY, type ProblemsRepository } from '../repositories/problems.repository.js';
@@ -22,6 +23,7 @@ export class ProblemSetsService {
     private readonly copies: ProblemCopiesService,
     private readonly licenses: LicensesService,
     private readonly users: UsersService,
+    private readonly shareAccess: ShareAccessService,
   ) {}
 
   /** Children become standalone PRIVATE problems; the parent is soft-deleted. */
@@ -201,7 +203,9 @@ export class ProblemSetsService {
     const id = decodeId(raw);
     const row = id === null ? undefined : await this.repo.findById(id);
     if (!row) throw ApiError.badRequest('The problem was not found.');
-    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, row.parentId, user.id));
+    const shared =
+      needsShareLookup(row, user.id) &&
+      (await this.shareAccess.isSharedWithTeacher({ type: 'PROBLEM', id: row.id }, user.id));
     const hidden = row.authorId !== user.id && (await this.users.isBanned(row.authorId)); // D-66
     if (hidden || !canView(row, user.id, shared)) throw ApiError.badRequest('The problem was not found.');
     return row;

@@ -102,22 +102,6 @@ export class PrismaAssetsRepository implements AssetsRepository {
     }
 
 
-    async findVisible(id: number, userId: number): Promise<AssetRow | undefined> {
-      const row = await this.prisma.db.asset.findFirst({
-        where: {
-          id,
-          deleted_at: null,
-          OR: [
-            { uploaded_by: userId },
-            { publish_status: 'PUBLISHED' },
-            { teacher_share: { is: { recipients: { some: { user_id: userId } } } } },
-          ],
-        },
-        include: ASSET_INCLUDE,
-      });
-      return row ? toAssetRow(row) : undefined;
-    }
-
     async findWorkingByStorageKey(userId: number, storageKey: string): Promise<AssetRow | undefined> {
       const row = await this.prisma.db.asset.findFirst({
         where: { uploaded_by: userId, storage_key: storageKey, deleted_at: null, publish_status: 'PRIVATE' },

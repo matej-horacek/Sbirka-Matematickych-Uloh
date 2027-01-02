@@ -28,6 +28,10 @@ info:
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 4.8.0 (2027-01-02): a teacher share opens everything the item shows (D-70), as student links do: a worksheet
+      its problems, a set its parts, and all of them their images (GET /problems/{id}, /assets/{id} and
+      /assets/{id}/content answered 404 before). An image seen through a share is sent with `no-cache`.
+      Students no longer get images that are only in a result: not in `attachments`, and their file is 404.
     - 4.7.0 (2027-01-02): personal tags and chapters (D-69). Any teacher can create, rename and delete their own:
       POST /tags, PATCH and DELETE /tags/{id}, and the same for /chapters (a chapter can also be moved with
       `parentId`). Global ones stay read-only. Personal tags and chapters are now returned only to their owner:
@@ -120,7 +124,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 4.7.0
+  version: 4.8.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -1454,7 +1458,8 @@ paths:
       tags:
         - Worksheets
       description: |
-        Who: any logged-in teacher who can see the worksheet (your own, or a published one). Otherwise 404.
+        Who: any logged-in teacher who can see the worksheet (your own, a published one, or one shared with
+        you). Otherwise 404.
         No request body. Creates a new PRIVATE worksheet owned by you, with the same name, settings and item
         order, built from problems in your library:
         - your own working problems are used as they are (no copy);
@@ -2016,14 +2021,13 @@ paths:
       tags:
         - Assets
       description: |
-        Who: the uploader, or any logged-in teacher when the image is a PUBLISHED public copy.
-        Otherwise 404.
-        Planned with attachments: also anyone who can see a problem or worksheet that uses the image
-        (including a copy that kept it after the uploader deleted the image).
+        Who: the uploader, any logged-in teacher when the image is a PUBLISHED public copy, and teachers
+        it is shared with, on its own or as a part of a shared problem, set or worksheet. Otherwise 404.
         Returns the raw bytes, meant for `<img src>`. `download=true` only switches
         Content-Disposition from inline to attachment (the browser saves the file instead).
         A stored file never changes, so the response can be cached for good: send the ETag back
-        in If-None-Match and an unchanged file answers 304 with no body.
+        in If-None-Match and an unchanged file answers 304 with no body. An image seen only through a
+        teacher share is sent with `private, no-cache` instead, because the share can end.
         Every response has `X-Content-Type-Options: nosniff`.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -2755,8 +2759,8 @@ paths:
         - Student links
       description: |
         Who: anyone, no login. Take the path from `contentUrl` in GET /shared/{code}.
-        Only images the worksheet shows right now (on a problem or a part of a set); any other image
-        is 404. Returns the raw bytes, meant for `<img src>`.
+        Only images the worksheet shows students right now (on a problem or a part of a set); any other
+        image is 404, also one that is only in a result. Returns the raw bytes, meant for `<img src>`.
         The browser asks again each time (`no-cache`), so the image stops loading once the link does;
         an unchanged file answers 304 to If-None-Match.
         Codes: 404 NOT_FOUND (no such link, or not an image of this worksheet); 410 SHARE_EXPIRED;
@@ -2848,7 +2852,9 @@ paths:
         Who: the author of the item (for an image: the uploader). Otherwise 404 (missing and foreign
         look the same). A problem inside a set can be shared on its own.
         The recipient is found by the exact email of an active account; it can't be your own.
-        The recipient can then open the item and copy it into their library. The share is live: later
+        The recipient can then open the item and copy it into their library. The share opens everything the
+        item shows right now: a worksheet its problems and sets, a set its parts, and all of them their
+        images. It never goes up: sharing a part doesn't open its set. The share is live: later
         edits show at once. Sharing the same item with the same teacher again changes nothing and
         returns the existing row.
         Codes: 400 VALIDATION_FAILED (also for your own email); 404 NOT_FOUND (item);

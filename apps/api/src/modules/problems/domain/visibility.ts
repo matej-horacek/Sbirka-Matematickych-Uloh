@@ -2,7 +2,7 @@ import type { ProblemRow } from '../../../database/mock-database.js';
 
 /**
  * The author sees everything of theirs; others see published problems and the ones shared with them
- * (`sharedWithMe`: a recipient of the problem's teacher share, or of its parent set's share).
+ * (`sharedWithMe`: a recipient of a teacher share of the problem, its set, or a worksheet that holds it; D-70).
  * Seeing is not editing: edit actions check the author on top of this.
  */
 export function canView(problem: ProblemRow, userId: number, sharedWithMe: boolean): boolean {

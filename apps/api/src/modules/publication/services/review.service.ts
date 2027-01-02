@@ -66,7 +66,7 @@ export class ReviewService {
         ? row.targetId === assetId
         : row.targetType === 'PROBLEM'
           ? await this.problems.showsImage([row.targetId], assetId)
-          : await this.worksheets.sharedViewShowsImage(row.targetId, assetId);
+          : await this.worksheets.showsImage(row.targetId, assetId, { withResults: true });
     if (!shown) throw ApiError.notFound();
     return this.assets.contentUnchecked(assetId, ifNoneMatch);
   }

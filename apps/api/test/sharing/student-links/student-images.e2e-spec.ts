@@ -97,6 +97,26 @@ describe('images in a shared worksheet', () => {
     expectError(await load(urlOf('ZZZZZZZZZZ', inOther.id)), 404, 'NOT_FOUND');
   });
 
+  it('an image that is only in the result is not listed and not served; one in the assignment is', async () => {
+    const [both, resultOnly] = [await upload(), await upload()];
+    const { lockVersion } = await getProblem(ctx().api, 'jan', seed.problems.circleWorking);
+    await ctx()
+      .api.as('jan')
+      .patch(`/problems/${seed.problems.circleWorking}`, {
+        lockVersion,
+        assignment: `Viz ![a](img:${both.id})`,
+        result: `![a](img:${both.id}) ![b](img:${resultOnly.id})`,
+      })
+      .expect(200);
+    const { code } = await share();
+    const problem = (await open(code)).items[1];
+    const listed = problem.attachments.map((a: { asset: { id: string } }) => a.asset.id);
+    expect(listed).toContain(both.id);
+    expect(listed).not.toContain(resultOnly.id);
+    await load(urlOf(code, both.id)).expect(200);
+    expectError(await load(urlOf(code, resultOnly.id)), 404, 'NOT_FOUND');
+  });
+
   it('the link does not open the teachers’ image route', async () => {
     const img = await attachTo(seed.problems.set);
     expectError(await load(`${API_PREFIX}/assets/${img.id}/content`), 401, 'UNAUTHENTICATED');

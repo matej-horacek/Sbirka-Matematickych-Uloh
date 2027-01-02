@@ -133,14 +133,6 @@ export class PrismaProblemsRepository implements ProblemsRepository {
   }
 
   /** A live (not soft-deleted) problem by id. No visibility check: ProblemsService applies canView. */
-  async isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean> {
-    const ids = parentId === null ? [problemId] : [problemId, parentId];
-    const count = await this.prisma.db.teacher_share.count({
-      where: { problem_id: { in: ids }, recipients: { some: { user_id: userId } } },
-    });
-    return count > 0;
-  }
-
   async findById(id: number): Promise<ProblemRow | undefined> {
     const problem = await this.prisma.db.problem.findFirst({
       where: { id, deleted_at: null },
@@ -400,7 +392,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
       .sort((a, b) => a.problemId - b.problemId || comparePositions(a.position, b.position));
   }
 
-  /** One query, however many problems: students' browsers call this once per image. */
+  /** One query, however many problems. */
   async isAttachedWithin(assetId: number, problemIds: number[]): Promise<boolean> {
     if (problemIds.length === 0) return false;
     const row = await this.prisma.db.attachment.findFirst({
