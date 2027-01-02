@@ -13,7 +13,7 @@ import { ErrorCode } from '@matematika/contracts';
 import type { PublishStatus, WorksheetRow } from '../../../database/mock-database.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
-import { decodeId } from '../../../common/utils/ids.js';
+import { decodeFilterIds, decodeId } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
 import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
@@ -21,6 +21,7 @@ import { ProblemsService } from '../../problems/services/problems.service.js';
 import { isUpToDate, isWorkingRow, WORKING_STATUSES } from '../../publication-links/domain/working-row.js';
 import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
 import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
+import { ShareAccessService } from '../../sharing/access/services/share-access.service.js';
 import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
@@ -46,6 +47,7 @@ export class WorksheetsService {
     private readonly tags: TagsService,
     private readonly chapters: ChaptersService,
     private readonly links: PublicationLinksService,
+    private readonly shareAccess: ShareAccessService,
     @Inject(TRANSACTION_RUNNER) private readonly tx: TransactionRunner,
   ) {}
 
@@ -53,13 +55,13 @@ export class WorksheetsService {
 
   /** D-55: mine = the caller's working worksheets, public = PUBLISHED public copies. Unknown filter ids are ignored. */
   async list(user: CurrentUserData, q: ListWorksheetsQuery): Promise<WorksheetPage> {
-    const tagIds = q.tagId?.map(decodeId).filter((id): id is number => id !== null);
-    const chapterIds = q.chapterId?.map(decodeId).filter((id): id is number => id !== null);
+    const tagIds = decodeFilterIds(q.tagId, 'tagId');
+    const chapterIds = decodeFilterIds(q.chapterId, 'chapterId');
     const { rows, total } = await this.repo.findMany(
       {
         ...(q.scope === 'mine'
           ? { authorId: user.id, publishStatuses: WORKING_STATUSES }
-          : { publishStatus: 'PUBLISHED' as const }),
+          : { publishStatus: 'PUBLISHED' as const, activeAuthorsOnly: true }),
         tagIds,
         chapterIds: chapterIds && (await this.chapters.withDescendants(chapterIds)),
         languageCode: q.language,
@@ -67,7 +69,7 @@ export class WorksheetsService {
       q.page,
       q.limit,
     );
-    const lk = await this.lookups(rows);
+    const lk = await this.lookups(rows, user.id);
     return { items: rows.map((r) => toListItem(r, lk)), meta: { page: q.page, limit: q.limit, total } };
   }
 
@@ -99,6 +101,7 @@ export class WorksheetsService {
    * POST /worksheets/{id}/copy. Anyone who can see the worksheet gets their own new worksheet, built from problems
    * in their library: their own working problems are referenced as they are; every other problem (someone else's,
    * or a public copy) is copied first (a set with its parts), as addItem does (D-27). Same order as the original.
+   * Problems that moderation hides from the caller are left out, as in the worksheet they see (D-65, D-66).
    * The copy is PRIVATE, has no licence until it is published (D-59), and links to the original and its version.
    * Tags and chapters: only global ones, unless the caller owns the original. All in one transaction.
    */
@@ -106,12 +109,13 @@ export class WorksheetsService {
     const original = await this.findVisible(user, id);
     const callerOwns = original.authorId === user.id;
     const itemIds = await this.liveItemIds(original.id);
-    const problems = await this.problems.rowsByIds(itemIds);
+    const problems = await this.problems.itemRowsFor(user, itemIds);
 
     const row = await this.tx.run(async () => {
       const items: number[] = [];
       for (const problemId of itemIds) {
-        const problem = problems.get(problemId)!;
+        const problem = problems.get(problemId);
+        if (!problem) continue;
         const reuse = problem.authorId === user.id && isWorkingRow(problem);
         items.push(reuse ? problem.id : await this.problems.copyForWorksheet(user, problem));
       }
@@ -287,6 +291,15 @@ export class WorksheetsService {
     return this.repo.replaceItems(worksheetId, problemIds);
   }
 
+  /** Public copies, newest first (admins; `statuses` picks which). */
+  listPublicCopies(statuses: readonly PublishStatus[], page: number, limit: number) {
+    return this.repo.findMany({ publishStatuses: statuses }, page, limit);
+  }
+
+  unlinkFromPublicCopies(problemIds: number[]): Promise<void> {
+    return this.repo.unlinkFromPublicCopies(problemIds);
+  }
+
   detailFor(user: CurrentUserData, id: number): Promise<WorksheetDetail> {
     return this.get(user, id);
   }
@@ -335,34 +348,44 @@ export class WorksheetsService {
 
   /**
    * Student view (anonymous student link): the live worksheet with its live problems, without results,
-   * or undefined when the worksheet is deleted. No visibility check: the student link decides access.
+   * or undefined when the worksheet is deleted or its author is banned. No visibility check: the student link decides access.
    */
   async sharedView(id: number, contentUrl: ContentUrl): Promise<SharedWorksheet | undefined> {
     const row = await this.repo.findById(id);
-    if (!row) return undefined;
+    if (!row || (await this.users.isBanned(row.authorId))) return undefined;
     const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
     const problems = await this.problems.sharedViewsByIds(ids, contentUrl);
     const items = ids.flatMap((pid) => problems.get(pid) ?? []); // deleted problems are left out
     return toSharedWorksheet(row, items, {
       users: await this.users.refsByIds([row.authorId]),
-      tags: await this.tags.refsByIds(row.tagIds),
-      chapters: await this.chapters.refsByIds(row.chapterIds),
+      tags: await this.tags.refsByIds(row.tagIds, null),
+      chapters: await this.chapters.refsByIds(row.chapterIds, null),
     });
   }
 
-  /** Whether sharedView(id) shows this image; undefined when the worksheet is deleted. */
-  async sharedViewShowsImage(id: number, assetId: number): Promise<boolean | undefined> {
+  /**
+   * Whether this worksheet shows the image; undefined when it is deleted or its author is banned. `withResults`
+   * false = as sharedView(id) shows it to students, true = with the results too (admin review).
+   */
+  async showsImage(id: number, assetId: number, options: { withResults: boolean }): Promise<boolean | undefined> {
     const row = await this.repo.findById(id);
-    if (!row) return undefined;
-    return this.problems.showsImage((await this.repo.findItems([row.id])).map((i) => i.problemId), assetId);
+    if (!row || (await this.users.isBanned(row.authorId))) return undefined;
+    return this.shareAccess.worksheetShowsImage(row.id, assetId, options);
   }
 
-  /** 404 when the worksheet doesn't exist (or is deleted) or the caller can't see it. */
+  /**
+   * 404 when the worksheet doesn't exist (or is deleted) or the caller can't see it. A banned author's worksheets are
+   * hidden from others (D-66). Admins see every public copy, blocked ones too.
+   */
   private async findVisible(user: CurrentUserData, id: number): Promise<WorksheetRow> {
     const row = await this.repo.findById(id);
     if (!row) throw ApiError.notFound();
-    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, user.id));
+    if (user.role === 'ADMIN' && !isWorkingRow(row)) return row;
+    const shared =
+      needsShareLookup(row, user.id) &&
+      (await this.shareAccess.isSharedWithTeacher({ type: 'WORKSHEET', id: row.id }, user.id));
     if (!canView(row, user.id, shared)) throw ApiError.notFound();
+    if (row.authorId !== user.id && (await this.users.isBanned(row.authorId))) throw ApiError.notFound();
     return row;
   }
 
@@ -384,7 +407,7 @@ export class WorksheetsService {
     const ids = (await this.repo.findItems([row.id])).map((i) => i.problemId);
     const details = await this.problems.detailsByIds(user, ids);
     const items = ids.flatMap((pid) => details.get(pid) ?? []); // deleted problems are left out
-    return toDetail(row, items, await this.lookups([row]), user.id, await this.publication(row, user));
+    return toDetail(row, items, await this.lookups([row], user.id), user.id, await this.publication(row, user));
   }
 
   /** The `publication` block: only for the author of a working worksheet (undefined otherwise). */
@@ -397,8 +420,11 @@ export class WorksheetsService {
     return toPublication(link, publicCopy, isUpToDate(row.updatedAt, link.updatedAt));
   }
 
-  /** Batch-loads everything the mapper needs: one lookup per related table. */
-  private async lookups(rows: WorksheetRow[]): Promise<WorksheetLookups> {
+  /**
+   * Batch-loads everything the mapper needs: one lookup per related table.
+   * `viewerId` decides which personal tags and chapters are included.
+   */
+  private async lookups(rows: WorksheetRow[], viewerId: number): Promise<WorksheetLookups> {
     const links = await this.repo.findItems(rows.map((r) => r.id));
     const live = await this.problems.liveIds(links.map((l) => l.problemId));
     const itemCounts = new Map<number, number>();
@@ -407,8 +433,8 @@ export class WorksheetsService {
     }
     return {
       users: await this.users.refsByIds(rows.map((r) => r.authorId)),
-      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds)),
-      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds)),
+      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds), viewerId),
+      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds), viewerId),
       itemCounts,
     };
   }

@@ -62,7 +62,6 @@ model attachment {
   asset_id   Int
   position   String               @db.VarChar(64)
   placement  attachment_placement @default(BELOW)
-  size       attachment_size      @default(M)
   asset      asset                @relation(fields: [asset_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   problem    problem              @relation(fields: [problem_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -115,8 +114,8 @@ model language {
 }
 
 model license {
-  id                   Int              @id @default(autoincrement())
-  name                 String           @db.VarChar(255)
+  id                   Int               @id @default(autoincrement())
+  name                 String            @db.VarChar(255)
   description          String?
   url                  String?
   requires_attribution Boolean
@@ -125,6 +124,7 @@ model license {
   allows_publication   Boolean
   content_source       content_source[]
   worksheet            worksheet[]
+  publish_request      publish_request[]
 }
 
 /// This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.
@@ -145,6 +145,33 @@ model moderation_log {
   @@index([actor_id, created_at])
   @@index([created_at])
   @@index([target_type, target_id])
+}
+
+/// This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.
+model publish_request {
+  id           Int                    @id @default(autoincrement())
+  requester_id Int
+  target_type  publish_target_type
+  /// The working row (problem, worksheet or asset, by target_type).
+  target_id    Int
+  /// The name when it was submitted, so the list needs no join and survives a deleted target.
+  target_name  String                 @db.VarChar(255)
+  /// The licence chosen in the publish request, applied on approval.
+  license_id   Int?
+  /// SHA-256 of everything the publish would make public. Approval needs the same one.
+  fingerprint  String                 @db.VarChar(64)
+  status       publish_request_status @default(PENDING)
+  reason       String?
+  resolved_by  Int?
+  created_at   DateTime               @default(now()) @db.Timestamptz(6)
+  resolved_at  DateTime?              @db.Timestamptz(6)
+  requester    user                   @relation("publish_request_requester", fields: [requester_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  resolver     user?                  @relation("publish_request_resolver", fields: [resolved_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  license      license?               @relation(fields: [license_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([status, created_at])
+  @@index([target_type, target_id])
+  @@index([requester_id, created_at])
 }
 
 /// This model has constraints using non-default deferring rules and requires additional setup for migrations. Visit https://pris.ly/d/constraint-deferring for more info.
@@ -403,6 +430,8 @@ model user {
   problem                                                     problem[]
   problem_revision                                            problem_revision[]
   refresh_token                                               refresh_token[]
+  publish_requests                                            publish_request[]      @relation("publish_request_requester")
+  resolved_publish_requests                                   publish_request[]      @relation("publish_request_resolver")
   report_report_reporter_idTouser                             report[]               @relation("report_reporter_idTouser")
   report_report_resolved_byTouser                             report[]               @relation("report_resolved_byTouser")
   share_link                                                  share_link[]
@@ -522,14 +551,10 @@ enum asset_type {
 }
 
 enum attachment_placement {
+  /// Attached by the teacher, shown below the problem.
   BELOW
-  RIGHT
-}
-
-enum attachment_size {
-  S
-  M
-  L
+  /// In the problem's text (`img:<id>`); kept in step with the text on every save.
+  INLINE
 }
 
 enum audit_target_type {
@@ -541,6 +566,7 @@ enum audit_target_type {
   REPORT
   LICENSE
   LANGUAGE
+  ASSET
 }
 
 enum citation_audience {
@@ -584,6 +610,19 @@ enum notification_type {
   WORKSHEET_ITEM_REMOVED
   ACCOUNT_VERIFIED
   ROLE_CHANGED
+}
+
+enum publish_request_status {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum publish_target_type {
+  PROBLEM
+  WORKSHEET
+  ASSET
 }
 
 enum publish_status {

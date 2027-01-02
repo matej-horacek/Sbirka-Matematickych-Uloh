@@ -13,6 +13,9 @@ import { ProblemDetailsFilter } from './common/filters/problem-details.filter.js
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.setGlobalPrefix('api/v1');
+  // Behind a proxy (nginx), req.ip is the proxy unless Express knows how many proxies to trust. The limit on
+  // student links counts per address. Unset = no proxy: then the header could be faked by anyone.
+  if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
   app.useGlobalFilters(new ProblemDetailsFilter());
   app.use(cookieParser());
   // CORS for the web app (Vite dev server). CORS_ORIGIN = comma-separated list of allowed origins.

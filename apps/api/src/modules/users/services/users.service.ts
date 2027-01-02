@@ -1,8 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { UserRef } from '@matematika/contracts';
-import type { UserRow } from '../../../database/mock-database.js';
+import type { UserRole, UserRow } from '../../../database/mock-database.js';
 import { encodeId } from '../../../common/utils/ids.js';
-import { USERS_REPOSITORY, type NewUser, type UsersRepository } from '../repositories/users.repository.js';
+import {
+  USERS_REPOSITORY,
+  type NewUser,
+  type UserFilter,
+  type UsersRepository,
+} from '../repositories/users.repository.js';
 
 /** Facade of the users module. */
 @Injectable()
@@ -23,6 +28,25 @@ export class UsersService {
 
   findByEmail(email: string): Promise<UserRow | undefined> {
     return this.repo.findByEmail(email);
+  }
+
+  /** D-66: a banned author's content is hidden from everyone but admins. Nothing is stored, so an unban undoes it. */
+  async isBanned(id: number): Promise<boolean> {
+    return (await this.repo.findById(id))?.status === 'BLOCKED';
+  }
+
+  // ---------- facade for the admin module, which makes the decisions ----------
+
+  findMany(filter: UserFilter, page: number, limit: number): Promise<{ rows: UserRow[]; total: number }> {
+    return this.repo.findMany(filter, page, limit);
+  }
+
+  setStatus(id: number, status: UserRow['status']): Promise<UserRow> {
+    return this.repo.setStatus(id, status);
+  }
+
+  setRole(id: number, role: UserRole): Promise<UserRow> {
+    return this.repo.setRole(id, role);
   }
 
   /** Throws DuplicateUserError / UnknownLanguageError (the auth service maps them to API errors). */

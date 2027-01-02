@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { MockDatabase, type ChapterRow } from '../../../database/mock-database.js';
-import type { ChaptersRepository } from './chapters.repository.js';
+import type { ChaptersRepository, NewChapter } from './chapters.repository.js';
 
 @Injectable()
 export class MockChaptersRepository implements ChaptersRepository {
@@ -18,5 +18,26 @@ export class MockChaptersRepository implements ChaptersRepository {
 
   async findAll(): Promise<ChapterRow[]> {
     return this.db.chapters;
+  }
+
+  async insert(data: NewChapter): Promise<ChapterRow> {
+    const row: ChapterRow = { ...data, id: this.db.newChapterId(), isGlobal: false };
+    this.db.chapters.push(row);
+    return row;
+  }
+
+  async update(id: number, data: { name: string; parentId: number | null }): Promise<ChapterRow> {
+    const row = this.db.chapters.find((c) => c.id === id)!;
+    Object.assign(row, data);
+    this.db.sortAllRelations();
+    return row;
+  }
+
+  async remove(id: number, childrenTo: number | null): Promise<void> {
+    this.db.chapters = this.db.chapters.filter((c) => c.id !== id);
+    for (const c of this.db.chapters) if (c.parentId === id) c.parentId = childrenTo;
+    for (const row of [...this.db.problems, ...this.db.worksheets]) {
+      row.chapterIds = row.chapterIds.filter((c) => c !== id);
+    }
   }
 }

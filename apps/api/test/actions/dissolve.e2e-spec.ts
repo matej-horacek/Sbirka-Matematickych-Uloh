@@ -80,7 +80,7 @@ describe('dissolveSet POST /problems/{id}/dissolve', () => {
       await store.expectRecord('problems', P.set);
     });
 
-    it.skip('the code for a set child is IS_SET_CHILD [R-010]', async () => {
+    it('the code for a set child is IS_SET_CHILD [R-010]', async () => {
       expectError(await ctx().api.as('jan').post(`/problems/${P.childA}/dissolve`), 409, 'IS_SET_CHILD');
     });
   });
@@ -101,8 +101,9 @@ describe('dissolveSet POST /problems/{id}/dissolve', () => {
 
     it('403 FORBIDDEN on a published set’s public copy, for another teacher and for its author; nothing changes', async () => {
       const { api, store } = ctx();
-      const set = (await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200))
-        .body;
+      const set = (
+        await api.as('jan').post(`/problems/${P.set}/publish`, { licenseId: seed.licenses.ccBy }).expect(200)
+      ).body;
       const publicSet = set.publication.publicId;
       expectError(await api.as('eva').post(`/problems/${publicSet}/dissolve`), 403, 'FORBIDDEN');
       expectError(await api.as('jan').post(`/problems/${publicSet}/dissolve`), 403, 'FORBIDDEN');

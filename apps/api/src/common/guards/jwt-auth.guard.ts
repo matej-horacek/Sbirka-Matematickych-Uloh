@@ -5,7 +5,7 @@ import { ErrorCode } from '@matematika/contracts';
 import { ACCESS_COOKIE } from '../../modules/auth/auth-cookies.js';
 import { TokenService } from '../../modules/auth/services/token.service.js';
 import { UsersService } from '../../modules/users/services/users.service.js';
-import type { CurrentUserData } from '../decorators/current-user.decorator.js';
+import { toCurrentUserData, type CurrentUserData } from '../decorators/current-user.decorator.js';
 import { IS_PUBLIC } from '../decorators/public.decorator.js';
 import { ApiError } from '../errors/api-error.js';
 
@@ -35,7 +35,7 @@ export class JwtAuthGuard implements CanActivate {
     if (user.status === 'BLOCKED') {
       throw ApiError.forbidden('Your account was blocked by moderation.', ErrorCode.ACCOUNT_BLOCKED);
     }
-    req.user = { id: user.id, displayName: user.displayName, role: user.role, trust: user.trust };
+    req.user = toCurrentUserData(user);
     return true;
   }
 }

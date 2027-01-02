@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { seed } from './mock-seed.js';
 import {
   asset_status,
+  audit_target_type,
   attachment_placement,
-  attachment_size,
+  moderation_action,
   worksheet_citation_display,
 } from '../generated/prisma/enums.js';
 
@@ -146,7 +147,7 @@ export interface AssetRow {
   storageKey: string;
   /** Name in the uploader's library (1–200 chars, trimmed). Defaults to the uploaded file's name. */
   name: string;
-  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
   sizeBytes: number;
   sha256: string;
   status: asset_status;
@@ -177,13 +178,13 @@ export interface AttachmentRow {
   problemId: number;
   assetId: number;
   position: string;
-  placement: attachment_placement; // 'BELOW' | 'RIGHT'
-  size: attachment_size; // 'S' | 'M' | 'L'
+  /** BELOW = attached by the teacher, shown below the problem; INLINE = in the text, linked on every save (D-71). */
+  placement: attachment_placement;
 }
 
 /**
- * problem_revision: the history of a problem's public copy. While publishing is immediate (D-60) every publish
- * that changes the public copy writes one APPROVED, auto-approved revision with a snapshot of the content (D-37).
+ * problem_revision: the history of a problem's public copy. Every publish that changes the public copy writes one
+ * APPROVED revision with a snapshot of the content (D-37): auto-approved, or approved by an admin (D-64).
  */
 export interface ProblemRevisionRow {
   id: number;
@@ -192,7 +193,39 @@ export interface ProblemRevisionRow {
   contentSchemaVersion: number;
   status: 'REVIEWING' | 'APPROVED' | 'REJECTED';
   autoApproved: boolean;
+  /** The admin who approved it; null when auto-approved (a CHECK in the DB). */
+  reviewedBy: number | null;
   minor: boolean;
+  createdAt: Date;
+}
+
+/** publish_request: a publish that waits for an admin (D-64). `targetId` is the working row. */
+export interface PublishRequestRow {
+  id: number;
+  requesterId: number;
+  targetType: 'PROBLEM' | 'WORKSHEET' | 'ASSET';
+  targetId: number;
+  targetName: string;
+  licenseId: number | null;
+  fingerprint: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+  reason: string | null;
+  resolvedBy: number | null;
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
+/** moderation_log: what an admin did, to what and why. Rows are only ever added. */
+export interface ModerationLogRow {
+  id: number;
+  actorId: number;
+  /** The role at that time. */
+  actorRole: UserRole;
+  action: moderation_action;
+  targetType: audit_target_type;
+  targetId: number;
+  reason: string | null;
+  snapshot: unknown;
   createdAt: Date;
 }
 
@@ -246,6 +279,10 @@ export class MockDatabase {
   teacherShares: TeacherShareRow[] = [];
   shareRecipients: ShareRecipientRow[] = [];
   problemRevisions: ProblemRevisionRow[] = [];
+  publishRequests: PublishRequestRow[] = [];
+  moderationLog: ModerationLogRow[] = [];
+  private nextTagId = 1;
+  private nextChapterId = 1;
   private nextProblemId = 1;
   private nextWorksheetId = 1;
   private nextUserId = 1;
@@ -254,6 +291,8 @@ export class MockDatabase {
   private nextShareLinkId = 1;
   private nextTeacherShareId = 1;
   private nextProblemRevisionId = 1;
+  private nextPublishRequestId = 1;
+  private nextModerationLogId = 1;
 
   constructor() {
     const data = seed();
@@ -265,9 +304,16 @@ export class MockDatabase {
     this.worksheets = data.worksheets;
     this.worksheetProblems = data.worksheetProblems;
     this.problemPublications = data.problemPublications;
+    this.nextTagId = Math.max(0, ...this.tags.map((t) => t.id)) + 1;
+    this.nextChapterId = Math.max(0, ...this.chapters.map((c) => c.id)) + 1;
     this.nextProblemId = Math.max(0, ...this.problems.map((p) => p.id)) + 1;
     this.nextWorksheetId = Math.max(0, ...this.worksheets.map((w) => w.id)) + 1;
     this.nextUserId = Math.max(0, ...this.users.map((u) => u.id)) + 1;
+    this.sortAllRelations();
+  }
+
+  /** After a tag or chapter is renamed, its place in every list may change. */
+  sortAllRelations(): void {
     for (const p of this.problems) this.sortRelations(p);
     for (const w of this.worksheets) this.sortRelations(w);
   }
@@ -284,12 +330,24 @@ export class MockDatabase {
     return row;
   }
 
+  isActiveUser(id: number): boolean {
+    return this.users.find((u) => u.id === id)?.status === 'ACTIVE';
+  }
+
   newUserId(): number {
     return this.nextUserId++;
   }
 
   newRefreshTokenId(): number {
     return this.nextRefreshTokenId++;
+  }
+
+  newTagId(): number {
+    return this.nextTagId++;
+  }
+
+  newChapterId(): number {
+    return this.nextChapterId++;
   }
 
   newProblemId(): number {
@@ -314,5 +372,13 @@ export class MockDatabase {
 
   newProblemRevisionId(): number {
     return this.nextProblemRevisionId++;
+  }
+
+  newPublishRequestId(): number {
+    return this.nextPublishRequestId++;
+  }
+
+  newModerationLogId(): number {
+    return this.nextModerationLogId++;
   }
 }

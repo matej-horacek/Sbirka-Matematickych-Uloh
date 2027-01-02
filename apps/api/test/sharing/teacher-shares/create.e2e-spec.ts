@@ -1,11 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { encodeId } from '../../../src/common/utils/ids.js';
-import { API_PREFIX } from '../../support/api.js';
 import { useTestApp } from '../../support/app.js';
-import { authHeaders } from '../../support/auth.js';
 import { expectError } from '../../support/expect.js';
+import { uploadImage } from '../../support/factory.js';
 import { seed } from '../../support/seed.js';
 
 // createTeacherShare — POST /teacher-shares (spec 4.2.0), every response checked against openapi.yaml.
@@ -16,24 +12,9 @@ const JANS_WS = encodeId(1);
 const EVAS_WS = encodeId(3);
 const EVA = { id: seed.users.eva, email: 'eva@example.test' };
 
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
-
 describe('createTeacherShare POST /teacher-shares', () => {
   const ctx = useTestApp();
   const share = (body: object) => ctx().api.as('jan').post('/teacher-shares', body);
-
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'teacher-shares-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
   describe('shares', () => {
     it('your own worksheet with a teacher: the item, the recipient and when', async () => {
@@ -66,16 +47,10 @@ describe('createTeacherShare POST /teacher-shares', () => {
     });
 
     it('your own image', async () => {
-      const upload = await ctx()
-        .api.raw()
-        .post(`${API_PREFIX}/assets`)
-        .set(authHeaders('jan'))
-        .field('name', 'Trojúhelník')
-        .attach('file', PNG_1X1, { filename: 'a.png', contentType: 'image/png' })
-        .expect(201);
-      const res = await share({ targetType: 'ASSET', targetId: upload.body.id, recipientEmail: EVA.email });
+      const upload = await uploadImage(ctx().api, 'jan', 'Trojúhelník');
+      const res = await share({ targetType: 'ASSET', targetId: upload.id, recipientEmail: EVA.email });
       expect(res.status).toBe(201);
-      expect(res.body.target).toEqual({ type: 'ASSET', id: upload.body.id, name: 'Trojúhelník' });
+      expect(res.body.target).toEqual({ type: 'ASSET', id: upload.id, name: 'Trojúhelník' });
     });
   });
 

@@ -82,7 +82,9 @@ export class PrismaAssetsRepository implements AssetsRepository {
     async findMany(filter: AssetListFilter, page: number, limit: number): Promise<{ rows: AssetRow[]; total: number; }> {
       const where: Prisma.assetWhereInput =
         filter === 'public'
-          ? { deleted_at: null, publish_status: 'PUBLISHED' }
+          ? { deleted_at: null, publish_status: 'PUBLISHED', user: { status: 'ACTIVE' } }
+          : 'publicCopies' in filter
+          ? { deleted_at: null, publish_status: { in: [...filter.publicCopies] } }
           : { uploaded_by: filter.uploadedBy, deleted_at: null, publish_status: 'PRIVATE' };
 
       const [rows, total] = await this.prisma.$transaction([
@@ -100,17 +102,10 @@ export class PrismaAssetsRepository implements AssetsRepository {
     }
 
 
-    async findVisible(id: number, userId: number): Promise<AssetRow | undefined> {
+    async findWorkingByStorageKey(userId: number, storageKey: string): Promise<AssetRow | undefined> {
       const row = await this.prisma.db.asset.findFirst({
-        where: {
-          id,
-          deleted_at: null,
-          OR: [
-            { uploaded_by: userId },
-            { publish_status: 'PUBLISHED' },
-            { teacher_share: { is: { recipients: { some: { user_id: userId } } } } },
-          ],
-        },
+        where: { uploaded_by: userId, storage_key: storageKey, deleted_at: null, publish_status: 'PRIVATE' },
+        orderBy: { id: 'asc' },
         include: ASSET_INCLUDE,
       });
       return row ? toAssetRow(row) : undefined;

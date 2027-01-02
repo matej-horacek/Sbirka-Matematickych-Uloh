@@ -1,4 +1,5 @@
-import { Body, Controller, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, Param, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   zPublishRequest,
   type Asset,
@@ -14,7 +15,7 @@ import { PublicationService } from '../services/publication.service.js';
 /**
  * Publish and withdraw for problems, worksheets and images. The paths live under each resource, but the
  * decisions are all here (PublicationService). Every endpoint returns the caller's WORKING row with
- * `publication` pointing at its public copy.
+ * `publication` pointing at its public copy. Publishing answers 202 when the change waits for review (D-64).
  */
 @Controller()
 export class PublicationController {
@@ -23,12 +24,15 @@ export class PublicationController {
   /** publishProblem – the author, if verified or trusted. */
   @Post('problems/:id/publish')
   @HttpCode(200)
-  publishProblem(
+  async publishProblem(
     @CurrentUser() user: CurrentUserData,
     @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(zPublishRequest)) body: PublishRequest | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<ProblemDetail> {
-    return this.publication.publishProblem(user, id, body ?? {});
+    const { accepted, problem } = await this.publication.publishProblem(user, id, body ?? {});
+    if (accepted) res.status(202);
+    return problem;
   }
 
   /** withdrawProblem – the author. */
@@ -41,12 +45,15 @@ export class PublicationController {
   /** publishWorksheet – the author, if verified or trusted; publishes its problems too. */
   @Post('worksheets/:id/publish')
   @HttpCode(200)
-  publishWorksheet(
+  async publishWorksheet(
     @CurrentUser() user: CurrentUserData,
     @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(zPublishRequest)) body: PublishRequest | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<WorksheetDetail> {
-    return this.publication.publishWorksheet(user, id, body ?? {});
+    const { accepted, worksheet } = await this.publication.publishWorksheet(user, id, body ?? {});
+    if (accepted) res.status(202);
+    return worksheet;
   }
 
   /** withdrawWorksheet – the author. */
@@ -62,12 +69,15 @@ export class PublicationController {
   /** publishAsset – the uploader, if verified or trusted. */
   @Post('assets/:id/publish')
   @HttpCode(200)
-  publishAsset(
+  async publishAsset(
     @CurrentUser() user: CurrentUserData,
     @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(zPublishRequest)) body: PublishRequest | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<Asset> {
-    return this.publication.publishAsset(user, id, body ?? {});
+    const { accepted, asset } = await this.publication.publishAsset(user, id, body ?? {});
+    if (accepted) res.status(202);
+    return asset;
   }
 
   /** withdrawAsset – the uploader. */

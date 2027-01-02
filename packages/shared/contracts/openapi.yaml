@@ -20,14 +20,48 @@ info:
     What you create and edit is your **working row** (problem, worksheet, image): always PRIVATE and
     only yours. Publishing makes a separate **public copy** that everyone else sees (status PUBLISHED,
     WITHDRAWN or BLOCKED). A public copy changes only by publishing again: PATCH, DELETE and the
-    set, item and attachment endpoints on it answer 403 FORBIDDEN, also for its author. Because a working
-    row is never published, the 202 (review) answers below are not returned while there is no review.
+    set, item and attachment endpoints on it answer 403 FORBIDDEN, also for its author. Only the publish
+    endpoints answer 202 (waiting for review): a working row is never public, so editing it needs no review.
 
     ## Planned endpoints
     Operations marked `x-status: planned` (and "Planned, not implemented yet" in their description)
     are designed but not built. Build against them; until then the server answers 404.
 
     ## Changelog
+    - 5.0.0 (2027-01-02): **breaking**, simpler attachments (D-71). An attached image is shown below the problem; images
+      in the text have their own width and alignment. `size` is gone everywhere, and the placement RIGHT too:
+      `placement` is only returned (BELOW or INLINE), never sent. PATCH /problems/{id}/attachments/{assetId}
+      only moves an image, so `afterId` is required. The planned worksheet endpoints follow the same shape.
+    - 4.8.0 (2027-01-02): a teacher share opens everything the item shows (D-70), as student links do: a worksheet
+      its problems, a set its parts, and all of them their images (GET /problems/{id}, /assets/{id} and
+      /assets/{id}/content answered 404 before). An image seen through a share is sent with `no-cache`.
+      Students no longer get images that are only in a result: not in `attachments`, and their file is 404.
+    - 4.7.0 (2027-01-02): personal tags and chapters (D-69). Any teacher can create, rename and delete their own:
+      POST /tags, PATCH and DELETE /tags/{id}, and the same for /chapters (a chapter can also be moved with
+      `parentId`). Global ones stay read-only. Personal tags and chapters are now returned only to their owner:
+      on someone else's problem or worksheet `tags` and `chapters` hold just the global ones.
+      New codes NAME_TAKEN and CHAPTER_CYCLE.
+    - 4.6.0 (2027-01-01): images in the text (D-68). An image written into `assignment` or `result` as
+      `![alt](img:<assetId>)` must be from your own library and is linked to the problem when it is saved:
+      it is listed in `attachments` with the new placement INLINE, where `contentUrl` is the address to load
+      it from (students have a different one than teachers). Other image sources answer 400. Copies and public
+      copies get their own images, with the ids in the text changed; copies now keep attached images too.
+      `assignment` and `result` have at most 50 000 characters. New code IMAGE_NOT_AVAILABLE (409, publishing).
+      GET /problems and GET /worksheets answer 400 for a malformed `tagId` or `chapterId` (before, it was ignored).
+
+    - 4.5.0 (2027-01-01): review and administration (D-64..D-67). Publishing by a VERIFIED_TEACHER now waits
+      for an admin: POST /problems|worksheets|assets/{id}/publish answers **202** with the unchanged item, and
+      nothing public changes until the request is approved. Trusted teachers and admins still get 200 at once.
+      New GET /publish-requests and POST /publish-requests/{id}/withdraw for authors. New /admin endpoints
+      (ADMIN and SUPERADMIN only): publish requests, public content (block, unblock, remove), users (ban,
+      unban, role) and the moderation log. A banned teacher's content is hidden from everyone else.
+      New codes REQUEST_OUTDATED, REQUEST_RESOLVED, ALREADY_BLOCKED, NOT_BLOCKED.
+
+    - 4.4.0 (2026-12-30): GIF images (also animated) are accepted: `mimeType` can be image/gif.
+      POST /assets removes hidden data (EXIF, e.g. the GPS location) by re-encoding the image, so the stored
+      file and its `sizeBytes` differ from the uploaded one. A damaged image, or one over 50 megapixels
+      (all frames together), answers 415.
+
     - 4.3.0 (2026-12-30): images on problems. POST /problems/{id}/attachments and PATCH/DELETE
       /problems/{id}/attachments/{assetId} are implemented (no longer planned) and ProblemDetail returns `attachments`, also on each set child. Students see the images
       too: `attachments` on SharedProblem and SharedProblemPart, and the new endpoint
@@ -94,7 +128,7 @@ info:
     - 1.0.0 (2026-10-25): frozen contract for the problem part. Problems CRUD with whole-set
       editing (`children`), copy, publish, dissolve; read-only pickers for tags, chapters
       and licences; RFC 9457 errors with `code` values; bearer (JWT) auth on all endpoints.
-  version: 4.3.0
+  version: 5.0.0
 
 servers:
   - url: https://main.server.com/api/v1
@@ -113,7 +147,7 @@ tags:
   - name: Worksheets
     description: Create, read, update, delete.
   - name: Pickers
-    description: Read-only lists for the editor (tags, chapters, licences).
+    description: Lists for the editor (tags, chapters, licences), and your own personal tags and chapters.
   - name: Authorization
     description: Register, Login, Logout, Refresh.
   - name: Assets
@@ -124,6 +158,10 @@ tags:
     description: 'Links created by a teacher to share his work to his students'
   - name: Teacher shares
     description: Share problems, worksheets and images with named teachers, who can view and copy them.
+  - name: Publish requests
+    description: What you submitted for publishing and how the review ended.
+  - name: Admin
+    description: Review, moderation and accounts. Only ADMIN and SUPERADMIN, everyone else gets 403.
 paths:
   /problems:
     get:
@@ -779,7 +817,8 @@ paths:
 
         Publishing makes or updates the **public copy** (D-25, D-54): a separate problem that other
         teachers see, copy and put into worksheets. Your problem stays private and editable; it is
-        returned with `publication` filled in. Applied at once, there is no review yet (D-60).
+        returned with `publication` filled in. A verified teacher's publish waits for review: 202 and a
+        request (GET /publish-requests), D-64. A trusted teacher's or admin's is applied at once: 200.
         - First publish: a new public copy with its own source (D-31).
         - Again: the **same** public copy is updated. Content changed → its `version` + 1 (copy holders
           see `updateAvailable`); only tags or chapters changed → no new version; nothing changed → no-op.
@@ -902,6 +941,12 @@ paths:
                       licenseNote:
                       showInWeb: true
                       showInPdf: true
+        '202':
+          description: Waiting for review. Nothing public changed; your item as it is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1072,7 +1117,7 @@ paths:
           $ref: '#/components/responses/Conflict'
   /problems/{id}/attachments:
     post:
-      summary: Attach an image to a problem
+      summary: Attach an image below a problem
       operationId: addProblemAttachment
       tags:
         - Attachments
@@ -1082,7 +1127,7 @@ paths:
         A set child gets images through its own id and its own lockVersion.
         `assetId` must be an image from your own library. One image can be on a problem only once.
         Position with `afterId`: missing = at the end, null = first, an assetId = right after that image.
-        `placement` defaults to BELOW, `size` to M.
+        It is shown below the problem. To show an image inside the text, write it into the text instead.
         Raises lockVersion and version. Returns the whole problem.
         Codes: 400 VALIDATION_FAILED (unknown afterId); 403 FORBIDDEN; 404 NOT_FOUND (the problem,
         or an image not in your library); 409 LOCK_MISMATCH, ALREADY_ATTACHED.
@@ -1096,11 +1141,11 @@ paths:
               $ref: '#/components/schemas/AddAttachmentRequest'
             examples:
               toEnd:
-                summary: Attach at the end with the defaults (BELOW, M)
+                summary: Attach at the end
                 value: { lockVersion: 3, assetId: m4Pq7 }
-              rightSmallFirst:
-                summary: Attach as the first image, small, right of the text
-                value: { lockVersion: 3, assetId: m4Pq7, afterId: null, placement: RIGHT, size: S }
+              first:
+                summary: Attach as the first image
+                value: { lockVersion: 3, assetId: m4Pq7, afterId: null }
       responses:
         '200':
           description: Attached. Returns the whole problem.
@@ -1120,16 +1165,15 @@ paths:
           $ref: '#/components/responses/Conflict'
   /problems/{id}/attachments/{assetId}:
     patch:
-      summary: Move or resize an image in a problem
+      summary: Move an image below a problem
       operationId: updateProblemAttachment
       tags:
         - Attachments
       description: |
         Who: the author only, on their working problem (as for adding).
-        Send lockVersion and at least one of `afterId`, `placement`, `size`.
-        `afterId`: null = first, an assetId = right after that image.
+        Changes the order of the images. `afterId`: null = first, an assetId = right after that image.
         Raises lockVersion and version. Returns the whole problem.
-        Codes: 400 VALIDATION_FAILED (nothing to change, unknown afterId or the image itself);
+        Codes: 400 VALIDATION_FAILED (missing or unknown afterId, the image itself, or an INLINE image);
         403 FORBIDDEN; 404 NOT_FOUND (the problem, or assetId not attached to it); 409 LOCK_MISMATCH.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -1141,9 +1185,6 @@ paths:
             schema:
               $ref: '#/components/schemas/UpdateAttachmentRequest'
             examples:
-              resize:
-                summary: Make it large
-                value: { lockVersion: 4, size: L }
               moveFirst:
                 summary: Move to first
                 value: { lockVersion: 4, afterId: null }
@@ -1417,14 +1458,16 @@ paths:
       tags:
         - Worksheets
       description: |
-        Who: any logged-in teacher who can see the worksheet (your own, or a published one). Otherwise 404.
+        Who: any logged-in teacher who can see the worksheet (your own, a published one, or one shared with
+        you). Otherwise 404.
         No request body. Creates a new PRIVATE worksheet owned by you, with the same name, settings and item
         order, built from problems in your library:
         - your own working problems are used as they are (no copy);
         - every other problem (someone else's, or a public copy) is copied first, the same way as
           POST /problems/{id}/copy (a set with all its parts), and the copy goes in.
         The new worksheet has no licence until you publish it. Tags and chapters: only global ones are
-        copied, unless you own the original. Deleted problems are left out. All or nothing.
+        copied, unless you own the original. Deleted problems and those hidden by moderation are left out.
+        All or nothing.
         Codes: 404 NOT_FOUND.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -1626,6 +1669,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WorksheetDetail'
+        '202':
+          description: Waiting for review. Nothing public changed; your item as it is.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorksheetDetail'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1706,7 +1755,7 @@ paths:
           $ref: '#/components/responses/Conflict'
   /worksheets/{id}/attachments/{assetId}:
     patch:
-      summary: Move or resize an image in a worksheet
+      summary: Move an image below a worksheet
       operationId: updateWorksheetAttachment
       x-status: planned
       tags:
@@ -1725,7 +1774,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateAttachmentRequest'
-            example: { lockVersion: 4, placement: RIGHT }
+            example: { lockVersion: 4, afterId: null }
       responses:
         '200':
           description: Updated. Returns the whole worksheet.
@@ -1814,13 +1863,17 @@ paths:
         Who: any logged-in teacher. The image goes into the uploader's own library.
         Exactly one file per request, in the multipart field `file`; to upload several images,
         send several requests (each one succeeds or fails on its own).
-        Allowed types: PNG, JPEG, WebP. The type is read from the file's bytes, not from its
+        Allowed types: PNG, JPEG, WebP, GIF. The type is read from the file's bytes, not from its
         name or the declared Content-Type. SVG is refused (it can carry script).
         Size limit is set by the server (default 5 MiB).
+        The image is re-encoded in the same format to remove hidden data (EXIF, e.g. the GPS location),
+        so the stored file and `sizeBytes` differ from what was sent. Animations are kept.
+        At most 50 megapixels (width × height, all frames together).
         Optional field `name`: the image's name in your library. Missing = the uploaded file's name
         without its extension ("triangle.png" → "triangle"), or "image" when the file has no name.
         Codes: 400 VALIDATION_FAILED (no file, more than one file, a field other than `file` and `name`,
-        or an empty or too long name); 413 FILE_TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE.
+        or an empty or too long name); 413 FILE_TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE
+        (another type, a damaged image, or too many pixels).
       requestBody:
         required: true
         content:
@@ -1829,7 +1882,7 @@ paths:
               $ref: '#/components/schemas/UploadAssetRequest'
             encoding:
               file:
-                contentType: image/png, image/jpeg, image/webp
+                contentType: image/png, image/jpeg, image/webp, image/gif
       responses:
         '201':
           description: Image stored. Returns its details.
@@ -1968,14 +2021,13 @@ paths:
       tags:
         - Assets
       description: |
-        Who: the uploader, or any logged-in teacher when the image is a PUBLISHED public copy.
-        Otherwise 404.
-        Planned with attachments: also anyone who can see a problem or worksheet that uses the image
-        (including a copy that kept it after the uploader deleted the image).
+        Who: the uploader, any logged-in teacher when the image is a PUBLISHED public copy, and teachers
+        it is shared with, on its own or as a part of a shared problem, set or worksheet. Otherwise 404.
         Returns the raw bytes, meant for `<img src>`. `download=true` only switches
         Content-Disposition from inline to attachment (the browser saves the file instead).
         A stored file never changes, so the response can be cached for good: send the ETag back
-        in If-None-Match and an unchanged file answers 304 with no body.
+        in If-None-Match and an unchanged file answers 304 with no body. An image seen only through a
+        teacher share is sent with `private, no-cache` instead, because the share can end.
         Every response has `X-Content-Type-Options: nosniff`.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -2005,6 +2057,8 @@ paths:
               schema: {type: string, format: binary}
             image/webp:
               schema: {type: string, format: binary}
+            image/gif:
+              schema: {type: string, format: binary}
         '304':
           description: Not modified. The If-None-Match ETag still matches; use the cached copy.
           headers:
@@ -2012,6 +2066,8 @@ paths:
               $ref: '#/components/headers/AssetETag'
             Cache-Control:
               $ref: '#/components/headers/AssetCacheControl'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -2044,6 +2100,12 @@ paths:
       responses:
         '200':
           description: Published. Your image, with `publication` pointing at its public copy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '202':
+          description: Waiting for review. Nothing public changed; your item as it is.
           content:
             application/json:
               schema:
@@ -2121,6 +2183,100 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create a personal tag
+      operationId: createTag
+      tags:
+        - Pickers
+      description: |
+        Who: any logged-in teacher. Only you see it, also on your published problems and worksheets.
+        Spaces around the name are removed. Codes: 400 VALIDATION_FAILED; 409 NAME_TAKEN (a global tag
+        or one of yours has the same name, ignoring case).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TagCreate'
+            example:
+              name: opakování 2.A
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagRef'
+              example:
+                id: t8Mn1
+                name: opakování 2.A
+                scope: personal
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /tags/{id}:
+    patch:
+      summary: Rename your personal tag
+      operationId: updateTag
+      tags:
+        - Pickers
+      description: |
+        Who: the owner. Someone else's personal tag → 404; a global one → 403.
+        Codes: 400 VALIDATION_FAILED; 409 NAME_TAKEN.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TagUpdate'
+            example:
+              name: opakování 3.A
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagRef'
+              example:
+                id: t8Mn1
+                name: opakování 3.A
+                scope: personal
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      summary: Delete your personal tag
+      operationId: deleteTag
+      tags:
+        - Pickers
+      description: |
+        Who: the owner. Someone else's personal tag → 404; a global one → 403.
+        The tag is also taken off every problem and worksheet that has it; their versions don't change.
+        A publish request that is waiting for review on such an item becomes outdated.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /chapters:
     get:
@@ -2162,6 +2318,106 @@ paths:
                     parentId: c9Kd1
         '401':
           $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create a personal chapter
+      operationId: createChapter
+      tags:
+        - Pickers
+      description: |
+        Who: any logged-in teacher. Only you see it, also on your published problems and worksheets.
+        `parentId` is a global chapter or one of yours; null or left out = top level.
+        Spaces around the name are removed. Codes: 400 VALIDATION_FAILED (also an unknown parent);
+        409 NAME_TAKEN (a chapter you see under the same parent has this name, ignoring case).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChapterCreate'
+            example:
+              name: Rovnice – opakování 2.A
+              parentId: c9Kd1
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChapterNode'
+              example:
+                id: c6Pr2
+                name: Rovnice – opakování 2.A
+                scope: personal
+                parentId: c9Kd1
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /chapters/{id}:
+    patch:
+      summary: Rename or move your personal chapter
+      operationId: updateChapter
+      tags:
+        - Pickers
+      description: |
+        Who: the owner. Someone else's personal chapter → 404; a global one → 403.
+        Fields you leave out stay as they are; `parentId: null` moves the chapter to the top level.
+        Codes: 400 VALIDATION_FAILED (also an unknown parent); 409 NAME_TAKEN, CHAPTER_CYCLE.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChapterUpdate'
+            example:
+              parentId: null
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChapterNode'
+              example:
+                id: c6Pr2
+                name: Rovnice – opakování 2.A
+                scope: personal
+                parentId: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      summary: Delete your personal chapter
+      operationId: deleteChapter
+      tags:
+        - Pickers
+      description: |
+        Who: the owner. Someone else's personal chapter → 404; a global one → 403.
+        Its subchapters move up to its parent. The chapter is also taken off every problem and worksheet
+        that has it; their versions don't change. A publish request that is waiting for review on such an
+        item becomes outdated.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /licenses:
     get:
@@ -2503,8 +2759,8 @@ paths:
         - Student links
       description: |
         Who: anyone, no login. Take the path from `contentUrl` in GET /shared/{code}.
-        Only images the worksheet shows right now (on a problem or a part of a set); any other image
-        is 404. Returns the raw bytes, meant for `<img src>`.
+        Only images the worksheet shows students right now (on a problem or a part of a set); any other
+        image is 404, also one that is only in a result. Returns the raw bytes, meant for `<img src>`.
         The browser asks again each time (`no-cache`), so the image stops loading once the link does;
         an unchanged file answers 304 to If-None-Match.
         Codes: 404 NOT_FOUND (no such link, or not an image of this worksheet); 410 SHARE_EXPIRED;
@@ -2532,6 +2788,8 @@ paths:
             image/jpeg:
               schema: {type: string, format: binary}
             image/webp:
+              schema: {type: string, format: binary}
+            image/gif:
               schema: {type: string, format: binary}
         '304':
           description: Not modified. The If-None-Match ETag still matches; use the cached copy.
@@ -2594,7 +2852,9 @@ paths:
         Who: the author of the item (for an image: the uploader). Otherwise 404 (missing and foreign
         look the same). A problem inside a set can be shared on its own.
         The recipient is found by the exact email of an active account; it can't be your own.
-        The recipient can then open the item and copy it into their library. The share is live: later
+        The recipient can then open the item and copy it into their library. The share opens everything the
+        item shows right now: a worksheet its problems and sets, a set its parts, and all of them their
+        images. It never goes up: sharing a part doesn't open its set. The share is live: later
         edits show at once. Sharing the same item with the same teacher again changes nothing and
         returns the existing row.
         Codes: 400 VALIDATION_FAILED (also for your own email); 404 NOT_FOUND (item);
@@ -2679,6 +2939,502 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /publish-requests:
+    get:
+      summary: List your publish requests
+      operationId: listPublishRequests
+      tags:
+        - Publish requests
+      description: |
+        Who: any logged-in teacher, only their own. Newest first (status=PENDING: oldest first).
+        A rejected one has the admin's `reason`.
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/PublishRequestStatus'}
+        - name: targetType
+          in: query
+          schema: {$ref: '#/components/schemas/PublishTargetType'}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /publish-requests/{id}/withdraw:
+    post:
+      summary: Take back a waiting publish request
+      operationId: withdrawPublishRequest
+      tags:
+        - Publish requests
+      description: |
+        Who: the author. Otherwise 404. Publishing the same item again replaces a waiting request by itself.
+        Codes: 404 NOT_FOUND; 409 REQUEST_RESOLVED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Withdrawn.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/publish-requests:
+    get:
+      summary: List everyone's publish requests
+      operationId: adminListPublishRequests
+      tags:
+        - Admin
+      description: |
+        status=PENDING is the review queue, oldest first. Otherwise newest first.
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/PublishRequestStatus'}
+        - name: targetType
+          in: query
+          schema: {$ref: '#/components/schemas/PublishTargetType'}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/publish-requests/{id}:
+    get:
+      summary: Get a publish request with its content
+      operationId: adminGetPublishRequest
+      tags:
+        - Admin
+      description: |
+        The content is the author's working item as it is now: one of `problem`, `worksheet`, `asset`, the others
+        are null (all null when the author deleted it, or when the request is no longer PENDING: the item is then
+        the author's private work again). `outdated` = it changed after it was submitted, so it can't be
+        approved. Load its images from /admin/publish-requests/{id}/assets/{assetId}/content.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/publish-requests/{id}/assets/{assetId}/content:
+    get:
+      summary: Get an image of a publish request
+      operationId: adminGetPublishRequestImage
+      tags:
+        - Admin
+      description: |
+        The raw bytes of an image the requested content shows, while the request is PENDING. Anything else is 404.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - name: assetId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Sqid'}
+      responses:
+        '200':
+          description: The image.
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+            image/gif:
+              schema: {type: string, format: binary}
+        '304':
+          description: The browser's cached copy is still valid.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/publish-requests/{id}/approve:
+    post:
+      summary: Approve a publish request
+      operationId: adminApprovePublishRequest
+      tags:
+        - Admin
+      description: |
+        Publishes exactly what was submitted. All or nothing.
+        Codes: 403 FORBIDDEN (also: the author is banned, or the public copy is blocked), TRUST_TOO_LOW;
+        404 NOT_FOUND; 409 REQUEST_OUTDATED, REQUEST_RESOLVED, LICENSE_REQUIRED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/publish-requests/{id}/reject:
+    post:
+      summary: Reject a publish request
+      operationId: adminRejectPublishRequest
+      tags:
+        - Admin
+      description: |
+        Nothing public changes. The author sees the reason. Codes: 404 NOT_FOUND; 409 REQUEST_RESOLVED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRequestItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/content/{type}:
+    get:
+      summary: List public content
+      operationId: adminListContent
+      tags:
+        - Admin
+      description: |
+        Public copies of everyone, newest first, blocked and withdrawn ones too. Set children are not listed.
+        Open one through its own endpoint, e.g. GET /problems/{id}.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - name: status
+          in: query
+          schema: {type: string, enum: [PUBLISHED, WITHDRAWN, BLOCKED]}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/content/{type}/{id}/block:
+    post:
+      summary: Block public content
+      operationId: adminBlockContent
+      tags:
+        - Admin
+      description: |
+        Hides it, and its author can't publish it again until it is unblocked. A set is blocked with its parts.
+        Copies other teachers made stay. Codes: 404 NOT_FOUND (also a private item); 409 ALREADY_BLOCKED, IS_SET_CHILD.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/content/{type}/{id}/unblock:
+    post:
+      summary: Unblock public content
+      operationId: adminUnblockContent
+      tags:
+        - Admin
+      description: |
+        Back to the status it had before the block. Codes: 404 NOT_FOUND; 409 NOT_BLOCKED, IS_SET_CHILD.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/content/{type}/{id}/remove:
+    post:
+      summary: Remove public content
+      operationId: adminRemoveContent
+      tags:
+        - Admin
+      description: |
+        Hides it (WITHDRAWN) and takes it off public worksheets (an image: off public problems). Nothing is deleted:
+        the author keeps their own item and may publish it again. Copies other teachers made stay.
+        Codes: 404 NOT_FOUND (also a private item); 409 ALREADY_BLOCKED, IS_SET_CHILD.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: {type: string, enum: [problems, worksheets, assets]}
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModeratedContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/users:
+    get:
+      summary: List accounts
+      operationId: adminListUsers
+      tags:
+        - Admin
+      description: |
+        Oldest first. `q` is a part of the username, display name or email.
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 255}
+        - name: role
+          in: query
+          schema: {$ref: '#/components/schemas/UserRole'}
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/UserStatus'}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/users/{id}/ban:
+    post:
+      summary: Ban a user
+      operationId: adminBanUser
+      tags:
+        - Admin
+      description: |
+        Who can manage whom: an admin manages teachers, a superadmin also admins. Nobody manages a superadmin or
+        themselves (403 FORBIDDEN).
+        The user is out from their next request, and all their content is hidden from others: public items, teacher
+        shares and student links. Copies other teachers made stay. Already banned → 200, no change.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/users/{id}/unban:
+    post:
+      summary: Unban a user
+      operationId: adminUnbanUser
+      tags:
+        - Admin
+      description: |
+        Who can manage whom: an admin manages teachers, a superadmin also admins. Nobody manages a superadmin or
+        themselves (403 FORBIDDEN).
+        Their content is visible again as before.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/users/{id}/role:
+    patch:
+      summary: Change a user's role
+      operationId: adminSetUserRole
+      tags:
+        - Admin
+      description: |
+        Who can manage whom: an admin manages teachers, a superadmin also admins. Nobody manages a superadmin or
+        themselves (403 FORBIDDEN).
+        Verifying a teacher is VERIFIED_TEACHER. Only a superadmin can give ADMIN. SUPERADMIN can't be given here.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRoleRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/moderation-log:
+    get:
+      summary: List what admins did
+      operationId: adminListModerationLog
+      tags:
+        - Admin
+      description: |
+        Newest first. An unknown targetId matches nothing.
+      parameters:
+        - name: targetType
+          in: query
+          schema: {type: string, enum: [PROBLEM, WORKSHEET, ASSET, USER]}
+        - name: targetId
+          in: query
+          schema: {type: string}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationLogPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
   securitySchemes:
     cookieAuth:
@@ -2923,7 +3679,7 @@ components:
             code: FILE_TOO_LARGE
             detail: The file is larger than 5 MiB.
     UnsupportedMediaType:
-      description: The uploaded file is not an allowed image type.
+      description: The uploaded file is not an allowed image type, is damaged, or has too many pixels.
       content:
         application/problem+json:
           schema:
@@ -2933,7 +3689,7 @@ components:
             title: Unsupported Media Type
             status: 415
             code: UNSUPPORTED_MEDIA_TYPE
-            detail: Only PNG, JPEG and WebP images are allowed.
+            detail: Only PNG, JPEG, WebP and GIF images are allowed.
     InvalidCredentials:
       description: Wrong email or password
       content:
@@ -3028,7 +3784,7 @@ components:
         name: {$ref: '#/components/schemas/AssetName'}
         mimeType:
           type: string
-          enum: [image/png, image/jpeg, image/webp]
+          enum: [image/png, image/jpeg, image/webp, image/gif]
           description: The type read from the file's bytes at upload.
         sizeBytes: {type: integer, minimum: 1, example: 48213}
         createdAt: {type: string, format: date-time}
@@ -3060,24 +3816,20 @@ components:
       required: [id, mimeType, contentUrl]
       properties:
         id: {$ref: '#/components/schemas/Sqid'}
-        mimeType: {type: string, enum: [image/png, image/jpeg, image/webp]}
+        mimeType: {type: string, enum: [image/png, image/jpeg, image/webp, image/gif]}
         contentUrl: {type: string, example: /api/v1/assets/m4Pq7/content}
-    AttachmentPlacement:
-      type: string
-      enum: [BELOW, RIGHT]
-      description: Where the image sits next to the text.
-    AttachmentSize:
-      type: string
-      enum: [S, M, L]
-      description: Display size of the image.
     Attachment:
       description: One image shown in a problem or worksheet.
       type: object
-      required: [asset, placement, size]
+      required: [asset, placement]
       properties:
         asset: {$ref: '#/components/schemas/AssetRef'}
-        placement: {$ref: '#/components/schemas/AttachmentPlacement'}
-        size: {$ref: '#/components/schemas/AttachmentSize'}
+        placement:
+          type: string
+          enum: [BELOW, INLINE]
+          description: |
+            BELOW = attached by the author, shown below the problem.
+            INLINE = shown inside the text (`img:<id>`), so don't show it again below it.
     AddAttachmentRequest:
       type: object
       required: [lockVersion, assetId]
@@ -3094,19 +3846,9 @@ components:
           nullable: true
           example: k3Lm9
           description: Where to put it. Missing = at the end. null = first. An assetId = right after that image.
-        placement:
-          allOf:
-            - $ref: '#/components/schemas/AttachmentPlacement'
-          default: BELOW
-        size:
-          allOf:
-            - $ref: '#/components/schemas/AttachmentSize'
-          default: M
     UpdateAttachmentRequest:
       type: object
-      required: [lockVersion]
-      minProperties: 2
-      description: lockVersion plus at least one of afterId, placement, size; otherwise 400 VALIDATION_FAILED.
+      required: [lockVersion, afterId]
       properties:
         lockVersion:
           type: integer
@@ -3116,8 +3858,6 @@ components:
           nullable: true
           example: k3Lm9
           description: null = first. An assetId = right after that image.
-        placement: {$ref: '#/components/schemas/AttachmentPlacement'}
-        size: {$ref: '#/components/schemas/AttachmentSize'}
     UserRef:
       type: object
       required: [id, displayName]
@@ -3185,7 +3925,13 @@ components:
 
     ProblemName: { type: string, minLength: 1, maxLength: 255 }
     WorksheetName: { type: string, minLength: 1, maxLength: 255 }
-    ProblemAssignment: { type: string, minLength: 1 }
+    ProblemAssignment:
+      type: string
+      minLength: 1
+      maxLength: 50000
+      description: |
+        Markdown with math. `![alt](img:<assetId>)` shows an image from the author's library; other image sources
+        are refused (400). Load it from the `contentUrl` of the attachment with the same id.
 
     TagRef:
       type: object
@@ -3239,7 +3985,7 @@ components:
       properties:
         name: { $ref: '#/components/schemas/ProblemName' }
         assignment: { $ref: '#/components/schemas/ProblemAssignment' }
-        result: {type: string, nullable: true}
+        result: {type: string, nullable: true, maxLength: 50000}
         language: {type: string, nullable: true, example: cs}
         difficulty: {type: integer, nullable: true, minimum: 1, maximum: 10}
 
@@ -3480,6 +4226,32 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/ChapterNode'}
+    PersonalName:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: Name of a personal tag or chapter. Spaces around it are removed.
+    TagCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {$ref: '#/components/schemas/PersonalName'}
+    TagUpdate:
+      type: object
+      required: [name]
+      properties:
+        name: {$ref: '#/components/schemas/PersonalName'}
+    ChapterCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {$ref: '#/components/schemas/PersonalName'}
+        parentId: {type: string, nullable: true, example: c9Kd1}
+    ChapterUpdate:
+      type: object
+      properties:
+        name: {$ref: '#/components/schemas/PersonalName'}
+        parentId: {type: string, nullable: true, example: c9Kd1}
     TagPage:
       type: object
       required: [items, meta]
@@ -3861,6 +4633,133 @@ components:
           maxLength: 254
           description: The exact email of the teacher's account (case is ignored).
 
+    # --- review and administration ---
+    PublishTargetType: {type: string, enum: [PROBLEM, WORKSHEET, ASSET]}
+    PublishRequestStatus: {type: string, enum: [PENDING, APPROVED, REJECTED, WITHDRAWN]}
+    UserRole: {type: string, enum: [REGISTERED_TEACHER, VERIFIED_TEACHER, TRUSTED_TEACHER, ADMIN, SUPERADMIN]}
+    UserStatus: {type: string, enum: [ACTIVE, BLOCKED], description: BLOCKED = banned.}
+    PublishRequestItem:
+      type: object
+      required: [id, targetType, targetId, targetName, requester, status, reason, createdAt, resolvedAt]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        targetType: {$ref: '#/components/schemas/PublishTargetType'}
+        targetId: {type: string, example: k3Xa9, description: The author's working item.}
+        targetName: {type: string, description: Its name when it was submitted.}
+        requester: {$ref: '#/components/schemas/UserRef'}
+        status: {$ref: '#/components/schemas/PublishRequestStatus'}
+        reason: {type: string, nullable: true, description: Why it was rejected.}
+        createdAt: {type: string, format: date-time}
+        resolvedAt: {type: string, format: date-time, nullable: true}
+    PublishRequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/PublishRequestItem'
+        - type: object
+          required: [outdated, problem, worksheet, asset]
+          properties:
+            outdated:
+              type: boolean
+              description: The content changed after it was submitted (or can't be published any more).
+            problem:
+              anyOf:
+                - $ref: '#/components/schemas/ProblemDetail'
+                - type: object
+                  nullable: true
+                  enum: [null]
+            worksheet:
+              anyOf:
+                - $ref: '#/components/schemas/WorksheetDetail'
+                - type: object
+                  nullable: true
+                  enum: [null]
+            asset:
+              anyOf:
+                - $ref: '#/components/schemas/Asset'
+                - type: object
+                  nullable: true
+                  enum: [null]
+    PublishRequestPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PublishRequestItem'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    ModerationReason:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 1000, pattern: '\S'}
+    ModeratedContent:
+      type: object
+      required: [id, targetType, name, status, author, createdAt]
+      properties:
+        id: {type: string, example: Rz8Lm, description: The public copy.}
+        targetType: {$ref: '#/components/schemas/PublishTargetType'}
+        name: {type: string}
+        status: {type: string, enum: [PUBLISHED, WITHDRAWN, BLOCKED]}
+        author: {$ref: '#/components/schemas/UserRef'}
+        createdAt: {type: string, format: date-time}
+    ModeratedContentPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ModeratedContent'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    AdminUser:
+      type: object
+      required: [id, username, displayName, email, role, status]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        username: {type: string}
+        displayName: {type: string}
+        email: {type: string}
+        role: {$ref: '#/components/schemas/UserRole'}
+        status: {$ref: '#/components/schemas/UserStatus'}
+    AdminUserPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AdminUser'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+    UpdateUserRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role: {type: string, enum: [REGISTERED_TEACHER, VERIFIED_TEACHER, TRUSTED_TEACHER, ADMIN]}
+    ModerationLogItem:
+      type: object
+      required: [id, actor, action, targetType, targetId, reason, createdAt]
+      properties:
+        id: {$ref: '#/components/schemas/Sqid'}
+        actor: {$ref: '#/components/schemas/UserRef'}
+        action:
+          type: string
+          example: BLOCKED
+          description: |
+            APPROVED, REJECTED (publish requests; the target is the author's working item);
+            BLOCKED, UNBLOCKED, WITHDRAWN = removed (the target is the public copy);
+            ACCOUNT_BLOCKED, ACCOUNT_UNBLOCKED, TEACHER_VERIFIED, TRUST_GRANTED, TRUST_REVOKED, ROLE_CHANGED.
+        targetType: {type: string, example: PROBLEM}
+        targetId: {$ref: '#/components/schemas/Sqid'}
+        reason: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+    ModerationLogPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ModerationLogItem'}
+        meta: {$ref: '#/components/schemas/PageMeta'}
+
     # --- errors (RFC 9457) ---
     ErrorDetails:
       type: object
@@ -3897,11 +4796,18 @@ components:
                 or for a move: not yours or not private); `detail` says which
             409 NO_UPDATE_AVAILABLE - take-over or dismiss when the copy has no update (or is not a copy)
             409 NOT_PUBLISHED - withdraw on a problem, worksheet or image that was never published
+            409 REQUEST_OUTDATED - approving a publish request whose content changed after it was submitted
+            409 REQUEST_RESOLVED - the publish request is not waiting any more (approved, rejected or withdrawn)
+            409 ALREADY_BLOCKED - blocking or removing content that is already blocked
+            409 NOT_BLOCKED - unblocking content that is not blocked
+            409 IMAGE_NOT_AVAILABLE - publishing a problem whose text shows a missing image
+            409 NAME_TAKEN - you already see a tag with this name, or a chapter with this name under the same parent
+            409 CHAPTER_CYCLE - moving a chapter under itself or under one of its own subchapters
             409 EMAIL_TAKEN - register with an email that already has an account
             409 USERNAME_TAKEN - register with a username that is already used
             409 ALREADY_ATTACHED - the image is already on this problem or worksheet
             413 FILE_TOO_LARGE - the uploaded file is bigger than the server allows
-            415 UNSUPPORTED_MEDIA_TYPE - the uploaded file is not PNG, JPEG or WebP
+            415 UNSUPPORTED_MEDIA_TYPE - the uploaded file is not a PNG, JPEG, WebP or GIF, is damaged, or has too many pixels
             410 SHARE_EXPIRED - the student link was revoked or has expired, or its worksheet was deleted
             429 TOO_MANY_ATTEMPTS - too many unknown student link codes; wait Retry-After seconds
 

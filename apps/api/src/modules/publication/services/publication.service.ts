@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
@@ -21,6 +22,7 @@ import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/tr
 import { AssetsService } from '../../assets/services/assets.service.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
 import { ProblemsService } from '../../problems/services/problems.service.js';
+import { imagesIn, replaceImageIds } from '../../problems/domain/problem-text.js';
 import type { AttachmentData } from '../../problems/repositories/problems.repository.js';
 import { isWorkingRow } from '../../publication-links/domain/working-row.js';
 import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
@@ -32,8 +34,10 @@ import {
   type ProblemSnapshot,
   type WorksheetSnapshot,
 } from '../domain/change-rules.js';
-import { mayPublish } from '../domain/publish-rules.js';
+import { mayPublish, needsReview } from '../domain/publish-rules.js';
 import { sourceForPublicCopy } from '../domain/source-rules.js';
+import type { PublishTargetType } from '../repositories/publish-requests.repository.js';
+import { PublishRequestsService } from './publish-requests.service.js';
 
 /** Version of the revision snapshot's shape (ProblemSnapshot), stored with each revision. */
 const CONTENT_SCHEMA_VERSION = 1;
@@ -60,7 +64,14 @@ interface ProblemNode {
 }
 
 /** A worksheet item: a working problem published with it, or a problem that is already a public copy. */
-type ItemNode = { kind: 'publish'; node: ProblemNode } | { kind: 'public'; id: number };
+type ItemNode =
+  | {
+      kind: 'publish';
+      node: ProblemNode;
+      /** The item is also a part of a set, and its public copy is in that set's public copy: it must stay there. */
+      publicSetId: number | null;
+    }
+  | { kind: 'public'; id: number };
 
 interface WorksheetNode {
   working: WorksheetRow;
@@ -77,13 +88,34 @@ interface Run {
   body: PublishRequest;
   requestLicense?: LicenseRow | null;
   licenses: Map<number, LicenseRow>;
+  /** Every problem of this run by working id. One problem can be an item and a part of a set: it is planned once. */
+  problemNodes: Map<number, ProblemNode>;
+  /** What was already written in this run, by working id, so nothing gets a second public copy. */
+  publishedProblems: Map<number, PublishedProblem>;
   publishedAssets: Map<number, number>;
+  /** The admin who approved it; null = applied without review. */
+  reviewerId: number | null;
+}
+
+interface PublishedProblem {
+  publicId: number;
+  change: Change;
+}
+
+/** A publish that passed every check but has written nothing yet. */
+export interface PreparedPublish {
+  name: string;
+  /** Hash of everything the publish would make public. A reviewed request applies only while it is unchanged. */
+  fingerprint: string;
+  /** Call inside a transaction. */
+  apply(reviewerId: number | null): Promise<void>;
 }
 
 /**
  * Publication (D-54..D-63): publishing makes or updates a separate PUBLIC COPY of a working row and links the two;
  * the working row itself stays PRIVATE. A worksheet publishes its problems, a problem its set children and its
- * images (D-56). It applies at once, without review (D-60).
+ * images (D-56). Trusted teachers and admins publish at once; a verified teacher's publish becomes a request
+ * that an admin approves (D-64, see ReviewService).
  *
  * Every publish has two phases. `plan…` reads the whole tree and makes every check (ownership, trust, BLOCKED
  * copies, licences), so a refusal writes nothing. `apply…` then writes it all in one transaction. The mock store
@@ -99,39 +131,92 @@ export class PublicationService {
     private readonly assets: AssetsService,
     private readonly licenses: LicensesService,
     private readonly links: PublicationLinksService,
+    private readonly requests: PublishRequestsService,
     @Inject(TRANSACTION_RUNNER) private readonly tx: TransactionRunner,
   ) {}
 
   // ---------- endpoints ----------
 
-  async publishProblem(user: CurrentUserData, id: number, body: PublishRequest): Promise<ProblemDetail> {
+  async publishProblem(user: CurrentUserData, id: number, body: PublishRequest) {
+    const accepted = await this.publishOrRequest(user, 'PROBLEM', id, body);
+    return { accepted, problem: await this.problems.detailFor(user, id) };
+  }
+
+  async publishWorksheet(user: CurrentUserData, id: number, body: PublishRequest) {
+    const accepted = await this.publishOrRequest(user, 'WORKSHEET', id, body);
+    return { accepted, worksheet: await this.worksheets.detailFor(user, id) };
+  }
+
+  async publishAsset(user: CurrentUserData, id: number, body: PublishRequest) {
+    const accepted = await this.publishOrRequest(user, 'ASSET', id, body);
+    return { accepted, asset: await this.assets.detailFor(user, id) };
+  }
+
+  /** Publishes at once, or stores a request for review and returns true (HTTP 202, nothing public changes). */
+  private async publishOrRequest(
+    user: CurrentUserData,
+    type: PublishTargetType,
+    id: number,
+    body: PublishRequest,
+  ): Promise<boolean> {
+    const prepared = await this.prepare(user, type, id, body);
+    const review = needsReview(user.trust, user.role);
+    await this.tx.run(async () => {
+      // A new publish replaces a request that is still waiting, also when the author became trusted meanwhile.
+      await this.requests.withdrawPending(type, id);
+      if (!review) return prepared.apply(null);
+      await this.requests.submit({
+        requesterId: user.id,
+        targetType: type,
+        targetId: id,
+        targetName: prepared.name,
+        licenseId: body.licenseId ? decodeId(body.licenseId) : null,
+        fingerprint: prepared.fingerprint,
+      });
+    });
+    return review;
+  }
+
+  /** Every check of a publish by `user` (the author). Writes nothing. */
+  async prepare(
+    user: CurrentUserData,
+    type: PublishTargetType,
+    id: number,
+    body: PublishRequest,
+  ): Promise<PreparedPublish> {
     const run = this.startRun(user, body);
-    const { problem, children } = await this.problems.findOwnWithChildren(user, id);
-    if (problem.parentId !== null) {
-      throw ApiError.conflict(ErrorCode.SET_CHILD_NOT_PUBLISHABLE, 'A set child is published together with its set.');
+    if (type === 'PROBLEM') {
+      const { problem, children } = await this.problems.findOwnWithChildren(user, id);
+      if (problem.parentId !== null) {
+        throw ApiError.conflict(ErrorCode.SET_CHILD_NOT_PUBLISHABLE, 'A set child is published together with its set.');
+      }
+      const node = await this.planProblem(run, problem, children);
+      return this.prepared(run, problem.name, problemPrint(node), () => this.applyProblem(run, node, null));
     }
-    const node = await this.planProblem(run, problem, children);
-    await this.tx.run(() => this.applyProblem(run, node, null));
-    return this.problems.detailFor(user, id);
-  }
-
-  async publishWorksheet(user: CurrentUserData, id: number, body: PublishRequest): Promise<WorksheetDetail> {
-    const run = this.startRun(user, body);
-    const node = await this.planWorksheet(run, await this.worksheets.findOwnRow(user, id));
-    await this.tx.run(() => this.applyWorksheet(run, node));
-    return this.worksheets.detailFor(user, id);
-  }
-
-  async publishAsset(user: CurrentUserData, id: number, body: PublishRequest): Promise<Asset> {
-    const run = this.startRun(user, body);
+    if (type === 'WORKSHEET') {
+      const node = await this.planWorksheet(run, await this.worksheets.findOwnRow(user, id));
+      return this.prepared(run, node.working.name, worksheetPrint(node), () => this.applyWorksheet(run, node));
+    }
     const working = await this.assets.findOwnWorking(user, id);
     const node = await this.planAsset(working);
     // D-58: published on its own, an image needs a licence: its source's, the one its public copy already has (a
     // licence is chosen once), or the request's.
     const own = working.source?.licenseId ?? node.current?.source?.licenseId ?? null;
     const licenseId = await this.licenseFor(run, own, `The image "${working.name}"`);
-    await this.tx.run(() => this.applyAsset(run, node, licenseId));
-    return this.assets.detailFor(user, id);
+    return this.prepared(run, working.name, { ...assetPrint(node), licenseId }, () =>
+      this.applyAsset(run, node, licenseId),
+    );
+  }
+
+  private prepared(run: Run, name: string, print: object, apply: () => Promise<unknown>): PreparedPublish {
+    return {
+      name,
+      fingerprint: createHash('sha256').update(JSON.stringify(print)).digest('hex'),
+      apply: async (reviewerId) => {
+        run.reviewerId = reviewerId;
+        await apply();
+      },
+    };
   }
 
   /** D-62: the public copy (and a set's public children) become WITHDRAWN. Worksheets that contain it keep it. */
@@ -141,6 +226,7 @@ export class PublicationService {
       throw ApiError.conflict(ErrorCode.IS_SET_CHILD, 'A set child is withdrawn together with its set.');
     }
     const current = await this.publicCopyToWithdraw('problem', working.id, (ids) => this.problems.rowsByIds(ids));
+    await this.requests.withdrawPending('PROBLEM', working.id);
     if (current) {
       const children = await this.problems.childrenOf(current.id);
       await this.tx.run(() =>
@@ -160,6 +246,7 @@ export class PublicationService {
       const row = await this.worksheets.rowById(publicId);
       return new Map(row ? [[publicId, row]] : []);
     });
+    await this.requests.withdrawPending('WORKSHEET', working.id);
     if (current) await this.worksheets.setStatus(current.id, 'WITHDRAWN');
     return this.worksheets.detailFor(user, id);
   }
@@ -168,6 +255,7 @@ export class PublicationService {
   async withdrawAsset(user: CurrentUserData, id: number): Promise<Asset> {
     const working = await this.assets.findOwnWorking(user, id);
     const current = await this.publicCopyToWithdraw('asset', working.id, (ids) => this.assets.rowsByIds(ids));
+    await this.requests.withdrawPending('ASSET', working.id);
     if (current) await this.assets.setStatus(current.id, 'WITHDRAWN');
     return this.assets.detailFor(user, id);
   }
@@ -179,10 +267,20 @@ export class PublicationService {
     if (!mayPublish(user.trust, user.role)) {
       throw ApiError.forbidden('Your account must be verified before publishing.', ErrorCode.TRUST_TOO_LOW);
     }
-    return { user, body, licenses: new Map(), publishedAssets: new Map() };
+    return {
+      user,
+      body,
+      licenses: new Map(),
+      problemNodes: new Map(),
+      publishedProblems: new Map(),
+      publishedAssets: new Map(),
+      reviewerId: null,
+    };
   }
 
   private async planProblem(run: Run, working: ProblemRow, preloadedChildren?: ProblemRow[]): Promise<ProblemNode> {
+    const planned = run.problemNodes.get(working.id);
+    if (planned) return planned;
     const children = preloadedChildren ?? (await this.problems.childrenOf(working.id));
     const all = [working, ...children];
     const links = await this.links.findManyByWorkingIds(
@@ -194,14 +292,17 @@ export class PublicationService {
     const assetRows = await this.assets.rowsByIds(attachments.map((a) => a.assetId));
 
     const nodeOf = async (p: ProblemRow, kids: ProblemNode[]): Promise<ProblemNode> => {
+      const known = run.problemNodes.get(p.id);
+      if (known) return known;
       const link = links.get(p.id);
       const current = link && currents.get(link.publicId);
       this.assertNotBlocked(current, `"${p.name}"`);
       const licenseId = await this.licenseFor(run, p.source.licenseId, `"${p.name}"`);
       const own = attachments.filter((a) => a.problemId === p.id && assetRows.has(a.assetId));
+      this.assertImagesLinked(p, new Set(own.map((a) => a.assetId)));
       const nodes: ProblemNode['attachments'] = [];
       for (const row of own) nodes.push({ row, asset: await this.planAttachedAsset(run, assetRows.get(row.assetId)!) });
-      return {
+      const node: ProblemNode = {
         working: p,
         licenseId,
         setLicense: p.source.licenseId === null,
@@ -210,11 +311,24 @@ export class PublicationService {
         children: kids,
         attachments: nodes,
       };
+      run.problemNodes.set(p.id, node);
+      return node;
     };
 
     const childNodes: ProblemNode[] = [];
     for (const c of children) childNodes.push(await nodeOf(c, []));
     return nodeOf(working, childNodes);
+  }
+
+  /** Every image in the text must be linked (a save does that) and not deleted: otherwise others would see it broken. */
+  private assertImagesLinked(p: ProblemRow, linked: Set<number>): void {
+    for (const image of [...imagesIn(p.assignment), ...imagesIn(p.result ?? '')]) {
+      if (image.kind === 'library' && linked.has(image.id)) continue;
+      throw ApiError.conflict(
+        ErrorCode.IMAGE_NOT_AVAILABLE,
+        `An image in the text of "${p.name}" is missing. Replace or remove it, and save the problem.`,
+      );
+    }
   }
 
   /** An attached image: the author's working image is published with the problem; a public one is used as it is. */
@@ -248,7 +362,8 @@ export class PublicationService {
     for (const pid of itemIds) {
       const p = rows.get(pid)!;
       if (p.authorId === run.user.id && isWorkingRow(p)) {
-        items.push({ kind: 'publish', node: await this.planProblem(run, p) });
+        const node = await this.planProblem(run, p);
+        items.push({ kind: 'publish', node, publicSetId: await this.publicSetOf(node) });
       } else if (p.publishStatus === 'PUBLISHED') {
         items.push({ kind: 'public', id: p.id }); // already a public copy: the public worksheet points at it as it is
       } else {
@@ -256,6 +371,13 @@ export class PublicationService {
       }
     }
     return { working, licenseId, setLicense: working.licenseId === null, link, current, items };
+  }
+
+  /** The public copy of the problem's set, when the problem's own public copy is a part of it. */
+  private async publicSetOf({ working, current }: ProblemNode): Promise<number | null> {
+    if (working.parentId === null || !current) return null;
+    const set = await this.links.findByWorkingId('problem', working.parentId);
+    return set && current.parentId === set.publicId ? set.publicId : null;
   }
 
   /** D-57: a BLOCKED public copy anywhere in the tree refuses the whole publish. */
@@ -319,12 +441,10 @@ export class PublicationService {
    * Makes or updates the public copy of `node` (and of its children and images). `publicParentId` places a set
    * child under its set's public copy. Returns the public id and what changed (a set reports a child's change).
    */
-  private async applyProblem(
-    run: Run,
-    node: ProblemNode,
-    publicParentId: number | null,
-  ): Promise<{ publicId: number; change: Change }> {
+  private async applyProblem(run: Run, node: ProblemNode, publicParentId: number | null): Promise<PublishedProblem> {
     const { working, current } = node;
+    const done = run.publishedProblems.get(working.id);
+    if (done) return done;
     const source = { ...working.source, licenseId: node.licenseId };
     // Own objects for each row: the mock store keeps what it is given, so shared objects would be shared rows.
     if (node.setLicense) await this.problems.updateRow(working.id, { source: { ...source } });
@@ -332,10 +452,26 @@ export class PublicationService {
     // The public copy as it is now, before any write (for the version decision).
     const before = current && (await this.snapshotOfPublicProblem(current));
 
+    // Images: the public problem shows the public copies of the images, at the same places and in the text.
+    const attachments: AttachmentData[] = [];
+    const publicIds = new Map<number, number>();
+    for (const { row, asset } of node.attachments) {
+      const assetId = await this.applyAsset(run, asset, node.licenseId);
+      publicIds.set(row.assetId, assetId);
+      attachments.push({
+        assetId,
+        position: row.position,
+        placement: row.placement,
+      });
+    }
+    const text = {
+      assignment: replaceImageIds(working.assignment, publicIds),
+      result: working.result === null ? null : replaceImageIds(working.result, publicIds),
+    };
+
     const fields = {
       name: working.name,
-      assignment: working.assignment,
-      result: working.result,
+      ...text,
       languageCode: working.languageCode,
       difficulty: working.difficulty,
       tagIds: working.tagIds,
@@ -372,38 +508,57 @@ export class PublicationService {
     }
     if (publicChildren.length) await this.problems.renumberChildren(publicRow.id, publicChildren);
 
-    // Images: the public problem shows the public copies of the images, at the same places.
-    const attachments: AttachmentData[] = [];
-    for (const { row, asset } of node.attachments) {
-      attachments.push({
-        assetId: await this.applyAsset(run, asset, node.licenseId),
-        position: row.position,
-        placement: row.placement,
-        size: row.size,
-      });
-    }
     await this.problems.replaceAttachments(publicRow.id, attachments);
 
-    const after: ProblemSnapshot = { ...this.problemContent(working), children: publicChildren, attachments };
+    const after: ProblemSnapshot = {
+      ...this.problemContent(working),
+      ...text,
+      children: publicChildren,
+      attachments,
+    };
     const change: Change = before ? problemChange(after, before, childChanged) : 'content';
     if (current && change === 'content') await this.problems.updateRow(current.id, { version: current.version + 1 });
     if (current && change === 'minor') {
       await this.problems.updateRow(current.id, { minorVersion: current.minorVersion + 1 });
     }
-    // D-60: every publish that changes the public copy is an auto-approved revision with its content (D-37).
+    // Every publish that changes the public copy is an approved revision with its content (D-37).
     if (change !== 'none') {
       await this.problems.insertRevision({
         problemId: publicRow.id,
         content: after,
         contentSchemaVersion: CONTENT_SCHEMA_VERSION,
         status: 'APPROVED',
-        autoApproved: true,
+        autoApproved: run.reviewerId === null,
+        reviewedBy: run.reviewerId,
         minor: change === 'minor',
       });
     }
 
     await this.stampLink('problem', node.link, working.id, publicRow.id);
-    return { publicId: publicRow.id, change };
+    const published: PublishedProblem = { publicId: publicRow.id, change };
+    run.publishedProblems.set(working.id, published);
+    return published;
+  }
+
+  /**
+   * A part of a set that is published as a worksheet item, without its set: it stays in the public set, so a
+   * content change is a change of that set too (version + 1, as when a set is published with a changed child).
+   */
+  private async applyPartOfSet(run: Run, node: ProblemNode, publicSetId: number): Promise<void> {
+    if (run.publishedProblems.has(node.working.id)) return; // its set is in this worksheet too and brought it along
+    const { change } = await this.applyProblem(run, node, publicSetId);
+    const set = change === 'content' && (await this.problems.rowsByIds([publicSetId])).get(publicSetId);
+    if (!set) return;
+    await this.problems.updateRow(set.id, { version: set.version + 1 });
+    await this.problems.insertRevision({
+      problemId: set.id,
+      content: await this.snapshotOfPublicProblem(set),
+      contentSchemaVersion: CONTENT_SCHEMA_VERSION,
+      status: 'APPROVED',
+      autoApproved: run.reviewerId === null,
+      reviewedBy: run.reviewerId,
+      minor: false,
+    });
   }
 
   /** The public image's id. Published once per request even when several problems show it. */
@@ -446,10 +601,21 @@ export class PublicationService {
     const { working, current } = node;
     if (node.setLicense) await this.worksheets.updateRow(working.id, { licenseId: node.licenseId });
 
-    const items: number[] = [];
-    for (const item of node.items) {
-      items.push(item.kind === 'public' ? item.id : (await this.applyProblem(run, item.node, null)).publicId);
+    // Sets and standalone problems first: a part of a set that is an item too is then already published in its set,
+    // whatever the order on the worksheet.
+    const own = node.items.filter((i) => i.kind === 'publish');
+    for (const i of own) if (i.node.working.parentId === null) await this.applyProblem(run, i.node, null);
+    for (const i of own) {
+      if (i.node.working.parentId === null) continue;
+      if (i.publicSetId === null) await this.applyProblem(run, i.node, null);
+      else await this.applyPartOfSet(run, i.node, i.publicSetId);
     }
+    // Back in the worksheet's order. A Set, because a worksheet holds a problem at most once.
+    const items = [
+      ...new Set(
+        node.items.map((i) => (i.kind === 'public' ? i.id : run.publishedProblems.get(i.node.working.id)!.publicId)),
+      ),
+    ];
 
     const after: WorksheetSnapshot = { ...this.worksheetContent(working), items };
     const fields = {
@@ -526,7 +692,6 @@ export class PublicationService {
         assetId: a.assetId,
         position: a.position,
         placement: a.placement,
-        size: a.size,
       })),
     };
   }
@@ -545,4 +710,44 @@ export class PublicationService {
 
 function sameItems(a: number[], b: number[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+// ---------- fingerprints: what a reviewer approves ----------
+
+const sorted = (ids: number[]) => [...ids].sort((a, b) => a - b);
+
+function assetPrint({ working }: AssetNode) {
+  return { asset: working.id, name: working.name, source: working.source };
+}
+
+function problemPrint(node: ProblemNode): object {
+  const p = node.working;
+  return {
+    problem: p.id,
+    name: p.name,
+    assignment: p.assignment,
+    result: p.result,
+    language: p.languageCode,
+    difficulty: p.difficulty,
+    tags: sorted(p.tagIds),
+    chapters: sorted(p.chapterIds),
+    source: { ...p.source, licenseId: node.licenseId },
+    attachments: node.attachments.map(({ row, asset }) => [row.position, row.placement, assetPrint(asset)]),
+    children: node.children.map(problemPrint),
+  };
+}
+
+function worksheetPrint(node: WorksheetNode): object {
+  const w = node.working;
+  return {
+    worksheet: w.id,
+    name: w.name,
+    language: w.languageCode,
+    difficulty: w.difficulty,
+    citationDisplay: w.citationDisplay,
+    tags: sorted(w.tagIds),
+    chapters: sorted(w.chapterIds),
+    licenseId: node.licenseId,
+    items: node.items.map((i) => (i.kind === 'public' ? { public: i.id } : problemPrint(i.node))),
+  };
 }

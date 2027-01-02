@@ -1,42 +1,19 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { API_PREFIX } from '../support/api.js';
 import { useTestApp } from '../support/app.js';
-import { authHeaders, type Login } from '../support/auth.js';
+import { type Login } from '../support/auth.js';
 import { expectError } from '../support/expect.js';
+import { publish, uploadImage } from '../support/factory.js';
 import { seed } from '../support/seed.js';
 
 // listAssets with scope — GET /assets?scope=mine|public (spec 4.2.0), every response checked against openapi.yaml.
 // scope=public is the public library: the PUBLISHED public copies of everyone. scope=mine (default) is unchanged.
-// The seed has no images: Jan and Eva upload and publish their own here.
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
-let counter = 0;
 
 describe('listAssets GET /assets?scope=', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
 
-  async function upload(who: Login, name: string): Promise<string> {
-    const res = await ctx()
-      .api.raw()
-      .post(`${API_PREFIX}/assets`)
-      .set(authHeaders(who))
-      .field('name', name)
-      .attach('file', Buffer.concat([PNG_1X1, Buffer.from(`#${++counter}`)]), {
-        filename: 'a.png',
-        contentType: 'image/png',
-      })
-      .expect(201);
-    return res.body.id;
-  }
+  const upload = async (who: Login, name: string): Promise<string> => (await uploadImage(ctx().api, who, name)).id;
   /** Publishes the working image; returns its public copy's id. */
-  async function publish(who: Login, id: string): Promise<string> {
-    const res = await ctx().api.as(who).post(`/assets/${id}/publish`, { licenseId: seed.licenses.cc0 }).expect(200);
-    return res.body.publication.publicId;
+  async function publishImage(who: 'jan' | 'eva', id: string): Promise<string> {
+    return (await publish(ctx().api, who, `/assets/${id}`, { licenseId: seed.licenses.cc0 })).publication.publicId;
   }
 
   // Jan: "Trojúhelník" (published) and "Náčrt" (private). Eva: "Kružnice" (published, the newest public copy).
@@ -45,16 +22,10 @@ describe('listAssets GET /assets?scope=', () => {
   let jansPublic = '';
   let evasPublic = '';
   beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'asset-list-public-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
     jansTriangle = await upload('jan', 'Trojúhelník');
     jansSketch = await upload('jan', 'Náčrt');
-    jansPublic = await publish('jan', jansTriangle);
-    evasPublic = await publish('eva', await upload('eva', 'Kružnice'));
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
+    jansPublic = await publishImage('jan', jansTriangle);
+    evasPublic = await publishImage('eva', await upload('eva', 'Kružnice'));
   });
 
   const ids = (body: { items: { id: string }[] }) => body.items.map((i) => i.id);
@@ -86,7 +57,7 @@ describe('listAssets GET /assets?scope=', () => {
 
   it('a withdrawn image leaves the public library', async () => {
     const eva = await upload('eva', 'Stažený');
-    const evaPublic = await publish('eva', eva);
+    const evaPublic = await publishImage('eva', eva);
     await ctx().api.as('eva').post(`/assets/${eva}/withdraw`).expect(200);
     const res = await ctx().api.as('petr').get('/assets?scope=public').expect(200);
     expect(ids(res.body)).not.toContain(evaPublic);

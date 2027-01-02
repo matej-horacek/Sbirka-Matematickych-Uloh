@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PUBLIC_STATUSES } from '../../publication-links/domain/working-row.js';
 import { ApiError } from '../../../common/errors/api-error.js';
 import { positionAt } from '../../../common/utils/position.js';
 import { PrismaService } from '../../../database/prisma.service.js';
@@ -132,14 +133,6 @@ export class PrismaProblemsRepository implements ProblemsRepository {
   }
 
   /** A live (not soft-deleted) problem by id. No visibility check: ProblemsService applies canView. */
-  async isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean> {
-    const ids = parentId === null ? [problemId] : [problemId, parentId];
-    const count = await this.prisma.db.teacher_share.count({
-      where: { problem_id: { in: ids }, recipients: { some: { user_id: userId } } },
-    });
-    return count > 0;
-  }
-
   async findById(id: number): Promise<ProblemRow | undefined> {
     const problem = await this.prisma.db.problem.findFirst({
       where: { id, deleted_at: null },
@@ -183,6 +176,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
       deleted_at: null,
       problem_part_problem_part_child_idToproblem: { is: null },
       ...(filter.authorId !== undefined && { author_id: filter.authorId }),
+      ...(filter.activeAuthorsOnly && { user: { status: 'ACTIVE' } }),
       ...(filter.publishStatus !== undefined && { publish_status: filter.publishStatus }),
       ...(filter.publishStatuses !== undefined && { publish_status: { in: [...filter.publishStatuses] } }),
       ...(filter.tagIds?.length && { problem_tag: { some: { tag_id: { in: filter.tagIds } } } }),
@@ -393,12 +387,11 @@ export class PrismaProblemsRepository implements ProblemsRepository {
         assetId: a.asset_id,
         position: a.position,
         placement: a.placement,
-        size: a.size,
       }))
       .sort((a, b) => a.problemId - b.problemId || comparePositions(a.position, b.position));
   }
 
-  /** One query, however many problems: students' browsers call this once per image. */
+  /** One query, however many problems. */
   async isAttachedWithin(assetId: number, problemIds: number[]): Promise<boolean> {
     if (problemIds.length === 0) return false;
     const row = await this.prisma.db.attachment.findFirst({
@@ -432,10 +425,15 @@ export class PrismaProblemsRepository implements ProblemsRepository {
             asset_id: r.assetId,
             position: r.position,
             placement: r.placement,
-            size: r.size,
           })),
         });
       }
+    });
+  }
+
+  async detachFromPublicCopies(assetId: number): Promise<void> {
+    await this.prisma.db.attachment.deleteMany({
+      where: { asset_id: assetId, problem: { publish_status: { in: [...PUBLIC_STATUSES] } } },
     });
   }
 
@@ -447,6 +445,8 @@ export class PrismaProblemsRepository implements ProblemsRepository {
         content_schema_version: data.contentSchemaVersion,
         status: data.status,
         auto_approved: data.autoApproved,
+        reviewed_by: data.reviewedBy,
+        reviewed_at: data.reviewedBy === null ? null : new Date(),
         minor: data.minor,
       },
     });
@@ -457,6 +457,7 @@ export class PrismaProblemsRepository implements ProblemsRepository {
       contentSchemaVersion: row.content_schema_version,
       status: row.status,
       autoApproved: row.auto_approved,
+      reviewedBy: row.reviewed_by,
       minor: row.minor,
       createdAt: row.created_at,
     };

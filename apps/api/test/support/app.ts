@@ -22,7 +22,7 @@ export interface TestContext {
 /**
  * A fresh Nest app from the real AppModule, so every call gets its own MockDatabase
  * (seeded from scratch). With DATA_SOURCE=prisma there is one shared Postgres instead, so the database
- * is truncated and re-seeded first (test/support/db-reset.ts): the tests run one file at a time.
+ * is truncated and re-seeded first (test/support/db-reset.ts). Each test worker has its own database (setup-env.ts).
  * Closing such an app resets the database again, so a test that opens a second "fresh" app, changes
  * things in it and closes it (the mock gives it a separate store) leaves no changes behind for the next tests.
  * Repeats the three lines of setup that live in main.ts

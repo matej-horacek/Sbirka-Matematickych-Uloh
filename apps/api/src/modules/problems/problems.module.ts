@@ -3,6 +3,7 @@ import { AssetsModule } from '../assets/assets.module.js';
 import { ChaptersModule } from '../chapters/chapters.module.js';
 import { LicensesModule } from '../licenses/licenses.module.js';
 import { PublicationLinksModule } from '../publication-links/publication-links.module.js';
+import { ShareAccessModule } from '../sharing/access/share-access.module.js';
 import { TagsModule } from '../tags/tags.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { ProblemsController } from './controllers/problems.controller.js';
@@ -14,10 +15,11 @@ import { ProblemAttachmentsService } from './services/problem-attachments.servic
 import { ProblemCopiesService } from './services/problem-copies.service.js';
 import { ProblemRelationsService } from './services/problem-relations.service.js';
 import { ProblemSetsService } from './services/problem-sets.service.js';
+import { ProblemTextService } from './services/problem-text.service.js';
 import { ProblemsService } from './services/problems.service.js';
 
 @Module({
-  imports: [UsersModule, TagsModule, ChaptersModule, LicensesModule, PublicationLinksModule, AssetsModule],
+  imports: [UsersModule, TagsModule, ChaptersModule, LicensesModule, PublicationLinksModule, AssetsModule, ShareAccessModule],
   controllers: [ProblemsController],
   providers: [
     repositoryProvider(PROBLEMS_REPOSITORY, MockProblemsRepository, PrismaProblemsRepository),
@@ -25,6 +27,7 @@ import { ProblemsService } from './services/problems.service.js';
     ProblemCopiesService,
     ProblemSetsService,
     ProblemAttachmentsService,
+    ProblemTextService,
     ProblemsService,
   ],
   // Other modules get only the facade.

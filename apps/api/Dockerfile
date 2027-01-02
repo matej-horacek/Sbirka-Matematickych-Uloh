@@ -18,8 +18,11 @@ COPY tooling/typescript/package.json tooling/typescript/
 # "api..." = the API and every workspace package it depends on (contracts, tsconfig); web is skipped.
 RUN pnpm install --frozen-lockfile --filter "@matematika/api..."
 
-# 2. Sources (.dockerignore keeps out node_modules, dist, .env, storage).
-COPY . .
+# 2. Sources (.dockerignore keeps out node_modules, dist, .env, storage). Only what the API needs, so a change in
+#    the web or the docs doesn't rebuild it.
+COPY tooling tooling
+COPY packages packages
+COPY apps/api apps/api
 
 # 3. Build: Prisma client first (the API imports it), then contracts + API in dependency order.
 RUN pnpm --filter @matematika/api db:generate

@@ -12,6 +12,8 @@ export type AttachmentData = Omit<AttachmentRow, 'problemId'>;
 
 export interface ProblemFilter {
   authorId?: number;
+  /** Leave out problems of banned authors (D-66). */
+  activeAuthorsOnly?: boolean;
   publishStatus?: ProblemRow['publishStatus'];
   /** Any of these statuses (D-55: "mine" lists working rows only). */
   publishStatuses?: readonly PublishStatus[];
@@ -26,10 +28,6 @@ export interface ProblemFilter {
 export interface ProblemsRepository {
   /** A live (not soft-deleted) problem by id. */
   findById(id: number): Promise<ProblemRow | undefined>;
-  /**
-   * Whether `userId` is a recipient of a teacher share of this problem or of its parent set (parentId, if any).
-   */
-  isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean>;
   /** Live children of a set in position order (byte order, see comparePositions). */
   findChildren(parentId: number): Promise<ProblemRow[]>;
   /** Number of live children per parent id; parents without children map to 0. */
@@ -58,5 +56,7 @@ export interface ProblemsRepository {
   isAttachedWithin(assetId: number, problemIds: number[]): Promise<boolean>;
   /** Replaces a problem's attachments with `rows` (their own positions are kept). */
   replaceAttachments(problemId: number, rows: AttachmentData[]): Promise<void>;
+  /** Takes the image off every public copy of a problem that shows it; working rows keep it. */
+  detachFromPublicCopies(assetId: number): Promise<void>;
   insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow>;
 }

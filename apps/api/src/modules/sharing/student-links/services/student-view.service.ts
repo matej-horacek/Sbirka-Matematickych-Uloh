@@ -36,7 +36,7 @@ export class StudentViewService {
 
   /**
    * GET /shared/{code}/assets/{assetId}/content. The link is checked like in open(), then the image: 404 unless
-   * the worksheet shows it right now. So a link never opens the rest of the teacher's library.
+   * the worksheet shows it to students right now. So a link never opens the rest of the teacher's library.
    */
   async image(
     rawCode: string,
@@ -45,7 +45,7 @@ export class StudentViewService {
     ifNoneMatch: string | undefined,
   ): Promise<AssetContent> {
     const link = await this.activeLink(rawCode, address);
-    const shown = await this.worksheets.sharedViewShowsImage(link.worksheetId, assetId);
+    const shown = await this.worksheets.showsImage(link.worksheetId, assetId, { withResults: false });
     if (shown === undefined) throw this.expired();
     if (!shown) throw ApiError.notFound();
     return this.assets.contentUnchecked(assetId, ifNoneMatch);

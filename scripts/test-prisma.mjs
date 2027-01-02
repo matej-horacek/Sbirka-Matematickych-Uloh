@@ -2,8 +2,8 @@
 // Runs ALL e2e tests against a real Postgres through the Prisma repositories.
 //   1. recreates the throwaway Postgres of docker-compose.test.yml (port 5433, tmpfs = always empty) and waits until healthy
 //   2. applies prisma/migrations (migrate deploy), so the schema is the same as in production
-//   3. runs every *.e2e-spec.ts with DATA_SOURCE=prisma, one file at a time (shared database). Each file starts by
-//      truncating all tables and re-seeding (test/support/db-reset.ts), so no seeding step is needed here.
+//   3. copies that database once per parallel worker (TEST_WORKERS, default 2), so the files don't disturb each other
+//   4. runs every *.e2e-spec.ts with DATA_SOURCE=prisma. Each file starts by truncating all tables and re-seeding (test/support/db-reset.ts), so no seeding step is needed here.
 //
 // Usage: pnpm test:prisma [--down] [extra vitest args]
 //   --down  stop and remove the test database afterwards
@@ -16,8 +16,12 @@ const args = process.argv.slice(2);
 const down = args.includes('--down');
 const testArgs = args.filter((a) => a !== '--down');
 
+const workers = Number(process.env.TEST_WORKERS ?? 2);
+
 const env = {
   ...process.env,
+  TEST_WORKERS: String(workers),
+  TEST_DB_PER_WORKER: '1', // test/support/setup-env.ts picks the worker's database
   DATA_SOURCE: 'prisma',
   // Fixed on purpose: this script recreates and pushes the schema, so it must only ever touch the throwaway database.
   DATABASE_URL: 'postgresql://app:app@localhost:5433/sbirka_test',
@@ -45,11 +49,36 @@ const steps = [
   ],
   ['apply migrations (prisma migrate deploy)', 'pnpm', ['exec', 'prisma', 'migrate', 'deploy'], apiDir, true],
   [
+    `one database per worker (${workers})`,
+    'docker',
+    [
+      ...[
+        'compose',
+        '-f',
+        'docker-compose.test.yml',
+        'exec',
+        '-T',
+        'db-test',
+        'psql',
+        '-q',
+        '-U',
+        'app',
+        '-d',
+        'postgres',
+      ],
+      ...Array.from({ length: workers }, (_, i) => [
+        '-c',
+        `CREATE DATABASE sbirka_${i + 1}_test TEMPLATE sbirka_test`,
+      ]).flat(),
+    ],
+    root,
+    false,
+  ],
+  [
     'e2e: all e2e-spec files (DATA_SOURCE=prisma)',
     process.execPath,
     [
       resolve(root, 'scripts/test-capped.mjs'),
-      '--maxWorkers=1', // one test file at a time: they share one database
       'e2e-spec', // Vitest file filters are substrings of the path (not regexes)
       ...testArgs,
     ],

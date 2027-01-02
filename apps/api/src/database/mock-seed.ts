@@ -77,13 +77,15 @@ export const SEED_PASSWORD_HASH =
 
 export function seed() {
   // Log in with <username>@example.test + SEED_PASSWORD: jan (trusted), eva (verified), petr (registered).
-  // blocked (id 4) is a blocked account, for the ACCOUNT_BLOCKED checks.
+  // blocked (id 4) is a blocked account, for the ACCOUNT_BLOCKED checks. admin (5) and superadmin (6) moderate.
   const base = { passwordHash: SEED_PASSWORD_HASH, status: 'ACTIVE', role: 'TEACHER' } as const;
   const users: UserRow[] = [
     { ...base, id: 1, username: 'jan', email: 'jan@example.test', displayName: 'Jan Novák', dbRole: 'TRUSTED_TEACHER', trust: 'TRUSTED' },
     { ...base, id: 2, username: 'eva', email: 'eva@example.test', displayName: 'Eva Svobodová', dbRole: 'VERIFIED_TEACHER', trust: 'VERIFIED' },
     { ...base, id: 3, username: 'petr', email: 'petr@example.test', displayName: 'Petr Dvořák', dbRole: 'REGISTERED_TEACHER', trust: 'REGISTERED' },
     { ...base, id: 4, username: 'blocked', email: 'blocked@example.test', displayName: 'Blokovaný Uživatel', dbRole: 'REGISTERED_TEACHER', trust: 'REGISTERED', status: 'BLOCKED' },
+    { ...base, id: 5, username: 'admin', email: 'admin@example.test', displayName: 'Správce', dbRole: 'ADMIN', role: 'ADMIN', trust: 'TRUSTED' },
+    { ...base, id: 6, username: 'superadmin', email: 'superadmin@example.test', displayName: 'Hlavní správce', dbRole: 'SUPERADMIN', role: 'ADMIN', trust: 'TRUSTED' },
   ];
 
   const licenses: LicenseRow[] = [

@@ -183,7 +183,6 @@ export class MockStoreProbe implements StoreProbe {
       assetId: this.toDbId(assetId),
       position,
       placement: 'BELOW',
-      size: 'M',
     });
   }
 

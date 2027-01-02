@@ -8,11 +8,12 @@ import { PrismaWorksheetsRepository } from "./repositories/prisma-worksheets.rep
 import { ChaptersModule } from '../chapters/chapters.module.js';
 import { ProblemsModule } from '../problems/problems.module.js';
 import { PublicationLinksModule } from '../publication-links/publication-links.module.js';
+import { ShareAccessModule } from '../sharing/access/share-access.module.js';
 import { TagsModule } from '../tags/tags.module.js';
 import { UsersModule } from '../users/users.module.js';
 
 @Module({
-  imports: [UsersModule, TagsModule, ChaptersModule, ProblemsModule, PublicationLinksModule],
+  imports: [UsersModule, TagsModule, ChaptersModule, ProblemsModule, PublicationLinksModule, ShareAccessModule],
   controllers: [WorksheetsController],
   providers: [
     repositoryProvider(WORKSHEETS_REPOSITORY, MockWorksheetsRepository, PrismaWorksheetsRepository),

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isWorkingRow } from '../../publication-links/domain/working-row.js';
 import { positionAt } from '../../../common/utils/position.js';
 import {
   MockDatabase,
@@ -27,13 +28,6 @@ export class MockProblemsRepository implements ProblemsRepository {
     return this.alive.find((p) => p.id === id);
   }
 
-  async isSharedWith(problemId: number, parentId: number | null, userId: number): Promise<boolean> {
-    const shareIds = this.db.teacherShares
-      .filter((s) => s.problemId !== null && (s.problemId === problemId || s.problemId === parentId))
-      .map((s) => s.id);
-    return this.db.shareRecipients.some((r) => shareIds.includes(r.shareId) && r.userId === userId);
-  }
-
   async findChildren(parentId: number): Promise<ProblemRow[]> {
     return this.alive
       .filter((p) => p.parentId === parentId)
@@ -52,6 +46,7 @@ export class MockProblemsRepository implements ProblemsRepository {
     const matching = this.alive
       .filter((p) => p.parentId === null)
       .filter((p) => filter.authorId === undefined || p.authorId === filter.authorId)
+      .filter((p) => !filter.activeAuthorsOnly || this.db.isActiveUser(p.authorId))
       .filter((p) => filter.publishStatus === undefined || p.publishStatus === filter.publishStatus)
       .filter((p) => filter.publishStatuses === undefined || filter.publishStatuses.includes(p.publishStatus))
       .filter((p) => !filter.tagIds?.length || p.tagIds.some((t) => filter.tagIds!.includes(t)))
@@ -119,6 +114,11 @@ export class MockProblemsRepository implements ProblemsRepository {
       ...this.db.attachments.filter((a) => a.problemId !== problemId),
       ...rows.map((r) => ({ ...r, problemId })),
     ];
+  }
+
+  async detachFromPublicCopies(assetId: number): Promise<void> {
+    const publicIds = new Set(this.db.problems.filter((p) => !isWorkingRow(p)).map((p) => p.id));
+    this.db.attachments = this.db.attachments.filter((a) => a.assetId !== assetId || !publicIds.has(a.problemId));
   }
 
   async insertRevision(data: NewProblemRevision): Promise<ProblemRevisionRow> {

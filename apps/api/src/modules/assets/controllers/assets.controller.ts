@@ -38,6 +38,8 @@ import {
  * A stored file never changes, so the browser keeps it for a year without asking again.
  */
 const CONTENT_CACHE_CONTROL = 'private, max-age=31536000, immutable';
+/** An image seen through a teacher share: the browser asks each time, so it stops loading once the share ends. */
+const SHARED_CACHE_CONTROL = 'private, no-cache';
 
 @Controller('assets')
 export class AssetsController {
@@ -109,8 +111,9 @@ export class AssetsController {
     @Headers('if-none-match') ifNoneMatch: string | undefined,
     @Res({passthrough: true}) res: Response,
   ): Promise<StreamableFile | void> {
-    const result = await this.assets.content(user, id, ifNoneMatch);
-    return sendAssetContent(res, result, {cacheControl: CONTENT_CACHE_CONTROL, download: query.download});
+    const {content, revocable} = await this.assets.content(user, id, ifNoneMatch);
+    const cacheControl = revocable ? SHARED_CACHE_CONTROL : CONTENT_CACHE_CONTROL;
+    return sendAssetContent(res, content, {cacheControl, download: query.download});
   }
 
 

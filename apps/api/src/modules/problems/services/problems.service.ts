@@ -19,18 +19,21 @@ import type {
   ProblemRow,
   PublishStatus,
 } from '../../../database/mock-database.js';
+import { TRANSACTION_RUNNER, type TransactionRunner } from '../../../database/transaction-runner.js';
 import type { CurrentUserData } from '../../../common/decorators/current-user.decorator.js';
 import { ApiError } from '../../../common/errors/api-error.js';
-import { decodeId } from '../../../common/utils/ids.js';
+import { decodeFilterIds, decodeId } from '../../../common/utils/ids.js';
 import { parseIfMatch } from '../../../common/utils/if-match.js';
 import { ChaptersService } from '../../chapters/services/chapters.service.js';
 import { LicensesService } from '../../licenses/services/licenses.service.js';
 import { isUpToDate, isWorkingRow, WORKING_STATUSES } from '../../publication-links/domain/working-row.js';
 import { toPublication } from '../../publication-links/mappers/publication.mapper.js';
 import { PublicationLinksService } from '../../publication-links/publication-links.service.js';
+import { ShareAccessService } from '../../sharing/access/services/share-access.service.js';
 import { TagsService } from '../../tags/services/tags.service.js';
 import { UsersService } from '../../users/services/users.service.js';
 import { contentFields } from '../domain/content-fields.js';
+import { isShownWithoutResult } from '../domain/problem-text.js';
 import { parentMayHaveResult } from '../domain/set-rules.js';
 import { canView, needsShareLookup } from '../domain/visibility.js';
 import type { ListProblemsQuery } from '../dto/list-problems.query.js';
@@ -47,6 +50,7 @@ import { ProblemAttachmentsService } from './problem-attachments.service.js';
 import { ProblemCopiesService } from './problem-copies.service.js';
 import { ProblemRelationsService } from './problem-relations.service.js';
 import { ProblemSetsService } from './problem-sets.service.js';
+import { ProblemTextService } from './problem-text.service.js';
 
 
 /**
@@ -57,6 +61,8 @@ import { ProblemSetsService } from './problem-sets.service.js';
 export class ProblemsService {
   constructor(
     @Inject(PROBLEMS_REPOSITORY) private readonly repo: ProblemsRepository,
+    @Inject(TRANSACTION_RUNNER) private readonly tx: TransactionRunner,
+    private readonly text: ProblemTextService,
     private readonly sets: ProblemSetsService,
     private readonly copies: ProblemCopiesService,
     private readonly attachments: ProblemAttachmentsService,
@@ -66,19 +72,20 @@ export class ProblemsService {
     private readonly chapters: ChaptersService,
     private readonly licenses: LicensesService,
     private readonly links: PublicationLinksService,
+    private readonly shareAccess: ShareAccessService,
   ) {}
 
   // ---------- endpoints ----------
 
   async list(user: CurrentUserData, q: ListProblemsQuery): Promise<ProblemPage> {
-    const tagIds = q.tagId?.map(decodeId).filter((id): id is number => id !== null);
-    const chapterIds = q.chapterId?.map(decodeId).filter((id): id is number => id !== null);
+    const tagIds = decodeFilterIds(q.tagId, 'tagId');
+    const chapterIds = decodeFilterIds(q.chapterId, 'chapterId');
     const { rows, total } = await this.repo.findMany(
       {
         // D-55: mine = the caller's working rows, public = public copies that are PUBLISHED.
         ...(q.scope === 'mine'
           ? { authorId: user.id, publishStatuses: WORKING_STATUSES }
-          : { publishStatus: 'PUBLISHED' as const }),
+          : { publishStatus: 'PUBLISHED' as const, activeAuthorsOnly: true }),
         tagIds,
         chapterIds: chapterIds && (await this.chapters.withDescendants(chapterIds)),
         languageCode: q.language,
@@ -86,7 +93,7 @@ export class ProblemsService {
       q.page,
       q.limit,
     );
-    const lk = await this.lookups(rows);
+    const lk = await this.lookups(rows, user.id);
     return { items: rows.map((r) => toListItem(r, lk)), meta: { page: q.page, limit: q.limit, total } };
   }
 
@@ -98,10 +105,12 @@ export class ProblemsService {
     const tagIds = (await this.relations.tagIds(user.id, body.tagIds)) ?? [];
     const chapterIds = (await this.relations.chapterIds(user.id, body.chapterIds)) ?? [];
 
-    const row = await this.repo.insert({
+    const text = await this.text.prepare(user, { assignment: body.assignment, result: body.result });
+
+    const data: NewProblem = {
       name: body.name!,
-      assignment: body.assignment!,
-      result: body.result ?? null,
+      assignment: text.assignment!,
+      result: text.result ?? null,
       languageCode: body.language ?? null,
       difficulty: body.difficulty ?? null,
       authorId: user.id,
@@ -125,6 +134,11 @@ export class ProblemsService {
       },
       tagIds,
       chapterIds,
+    };
+    const row = await this.tx.run(async () => {
+      const created = await this.repo.insert(data);
+      await this.attachments.syncText(created);
+      return created;
     });
     return this.detail(row, user);
   }
@@ -150,6 +164,7 @@ export class ProblemsService {
     }
     const tagIds = await this.relations.tagIds(user.id, body.tagIds);
     const chapterIds = await this.relations.chapterIds(user.id, body.chapterIds);
+    const text = await this.text.prepare(user, { assignment: body.assignment, result: body.result });
 
     // The problem, or the set it belongs to, is published and the author is not trusted.
     const parent = row.parentId === null ? undefined : await this.repo.findById(row.parentId);
@@ -160,16 +175,20 @@ export class ProblemsService {
     }
 
     // TODO: a trusted user's minor edit bumps minor_version instead of version.
-    const updated = await this.repo.updateIfLockVersion(row.id, body.lockVersion, {
-      ...contentFields(body),
-      ...(tagIds && { tagIds }),
-      ...(chapterIds && { chapterIds }),
-      version: row.version + 1,
+    const updated = await this.tx.run(async () => {
+      const saved = await this.repo.updateIfLockVersion(row.id, body.lockVersion, {
+        ...contentFields(body),
+        ...text,
+        ...(tagIds && { tagIds }),
+        ...(chapterIds && { chapterIds }),
+        version: row.version + 1,
+      });
+      if (!saved) throw this.lockMismatch();
+      await this.attachments.syncText(saved);
+      // The set as it is after the write, so a child moved in meanwhile still bumps the right set.
+      if (saved.parentId !== null) await this.repo.incrementVersion(saved.parentId);
+      return saved;
     });
-    if (!updated) throw this.lockMismatch();
-
-    // The set as it is after the write, so a child moved in meanwhile still bumps the right set.
-    if (updated.parentId !== null) await this.repo.incrementVersion(updated.parentId);
     return { accepted: false, problem: await this.detail(updated, user) };
   }
 
@@ -195,7 +214,7 @@ export class ProblemsService {
     const children = await this.repo.findChildren(row.id);
     if (!children.length) throw ApiError.conflict(ErrorCode.NOT_A_SET, 'This problem is not a set.');
     const freed = await this.sets.dissolve(row, children);
-    const lk = await this.lookups(freed);
+    const lk = await this.lookups(freed, user.id);
     return { items: freed.map((r) => toListItem(r, lk)) };
   }
 
@@ -320,6 +339,15 @@ export class ProblemsService {
     return this.repo.insertRevision(data);
   }
 
+  /** Top-level public copies, newest first (admins; `statuses` picks which). */
+  listPublicCopies(statuses: readonly PublishStatus[], page: number, limit: number) {
+    return this.repo.findMany({ publishStatuses: statuses }, page, limit);
+  }
+
+  detachFromPublicCopies(assetId: number): Promise<void> {
+    return this.repo.detachFromPublicCopies(assetId);
+  }
+
   async detailFor(user: CurrentUserData, id: number): Promise<ProblemDetail> {
     return this.get(user, id);
   }
@@ -341,16 +369,25 @@ export class ProblemsService {
   }
 
   /**
-   * Details of the live problems among `ids`, by id; deleted or unknown ids are simply missing.
-   * No visibility check: the worksheet decides who may see its items.
+   * The problems among `ids` that `user` sees as items of a worksheet, by id; deleted or unknown ids are missing.
+   * No visibility check: the worksheet decides who may see its items. Only what moderation hides is left out:
+   * someone else's problem that is BLOCKED or whose author is banned, for everyone but admins.
+   */
+  async itemRowsFor(user: CurrentUserData, ids: number[]): Promise<Map<number, ProblemRow>> {
+    const rows = await this.rowsByIds(ids);
+    for (const row of rows.values()) {
+      if (row.authorId !== user.id && user.role !== 'ADMIN' && (await this.isModerated(row))) rows.delete(row.id);
+    }
+    return rows;
+  }
+
+  /**
+   * Details of itemRowsFor(user, ids), by id.
    * TODO (D-28): when worksheets can be published, decide what others see of the author's private items.
    */
   async detailsByIds(user: CurrentUserData, ids: number[]): Promise<Map<number, ProblemDetail>> {
     const out = new Map<number, ProblemDetail>();
-    for (const id of ids) {
-      const row = await this.repo.findById(id);
-      if (row) out.set(id, await this.detail(row, user));
-    }
+    for (const [id, row] of await this.itemRowsFor(user, ids)) out.set(id, await this.detail(row, user));
     return out;
   }
 
@@ -362,20 +399,33 @@ export class ProblemsService {
     const rows: { row: ProblemRow; children: ProblemRow[] }[] = [];
     for (const id of ids) {
       const row = await this.repo.findById(id);
-      if (row) rows.push({ row, children: await this.repo.findChildren(row.id) });
+      if (row && !(await this.isModerated(row))) rows.push({ row, children: await this.repo.findChildren(row.id) });
     }
     const all = rows.flatMap((r) => [r.row, ...r.children]);
     const lk = {
-      ...(await this.lookups(all)),
+      ...(await this.lookups(all, null)),
       attachments: await this.attachments.byProblemIds(
         all.map((r) => r.id),
         contentUrl,
       ),
     };
+    // Students don't get the result, so not the images that are only there either.
+    for (const row of all) {
+      const shown = lk.attachments.get(row.id)?.filter((a) => {
+        const assetId = decodeId(a.asset.id);
+        return assetId !== null && isShownWithoutResult(assetId, a.placement, row.assignment);
+      });
+      if (shown) lk.attachments.set(row.id, shown);
+    }
     return new Map(rows.map(({ row, children }) => [row.id, toSharedProblem(row, children, lk)]));
   }
 
-  /** Whether sharedViewsByIds(ids) shows this image, on a problem or on a part of a set. */
+  /** Hidden by an admin: blocked itself (D-65), or its author is banned (D-66). */
+  private async isModerated(row: ProblemRow): Promise<boolean> {
+    return row.publishStatus === 'BLOCKED' || this.users.isBanned(row.authorId);
+  }
+
+  /** Whether one of these problems, or a part of one that is a set, has this image (admin review). */
   async showsImage(ids: number[], assetId: number): Promise<boolean> {
     return this.repo.isAttachedWithin(assetId, ids);
   }
@@ -393,12 +443,19 @@ export class ProblemsService {
     return ApiError.conflict(ErrorCode.LOCK_MISMATCH, 'Someone saved this problem in between. Reload and try again.');
   }
 
-  /** 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them). */
+  /**
+   * 404 when the problem doesn't exist or the caller can't see it (author, published, or shared with them, also as a part of a shared set or worksheet). A banned
+   * author's problems are hidden from others (D-66). Admins see every public copy, blocked ones too.
+   */
   private async findVisible(user: CurrentUserData, id: number): Promise<ProblemRow> {
     const row = await this.repo.findById(id);
     if (!row) throw ApiError.notFound();
-    const shared = needsShareLookup(row, user.id) && (await this.repo.isSharedWith(row.id, row.parentId, user.id));
+    if (user.role === 'ADMIN' && !isWorkingRow(row)) return row;
+    const shared =
+      needsShareLookup(row, user.id) &&
+      (await this.shareAccess.isSharedWithTeacher({ type: 'PROBLEM', id: row.id }, user.id));
     if (!canView(row, user.id, shared)) throw ApiError.notFound();
+    if (row.authorId !== user.id && (await this.users.isBanned(row.authorId))) throw ApiError.notFound();
     return row;
   }
 
@@ -419,7 +476,7 @@ export class ProblemsService {
     const children = await this.repo.findChildren(row.id);
     const rows = [row, ...children];
     const lk = {
-      ...(await this.lookups(rows)),
+      ...(await this.lookups(rows, user.id)),
       attachments: await this.attachments.byProblemIds(rows.map((r) => r.id)),
     };
     return toDetail(row, children, lk, user.id, await this.publication(row, user));
@@ -448,12 +505,15 @@ export class ProblemsService {
     return toPublication(link, publicCopy, isUpToDate(row.updatedAt, link.updatedAt));
   }
 
-  /** Batch-loads everything the mapper needs: one lookup per related table. */
-  private async lookups(rows: ProblemRow[]): Promise<ProblemLookups> {
+  /**
+   * Batch-loads everything the mapper needs: one lookup per related table.
+   * `viewerId` decides which personal tags and chapters are included (null = a student).
+   */
+  private async lookups(rows: ProblemRow[], viewerId: number | null): Promise<ProblemLookups> {
     return {
       users: await this.users.refsByIds(rows.map((r) => r.authorId)),
-      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds)),
-      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds)),
+      tags: await this.tags.refsByIds(rows.flatMap((r) => r.tagIds), viewerId),
+      chapters: await this.chapters.refsByIds(rows.flatMap((r) => r.chapterIds), viewerId),
       licenses: await this.licenses.refsByIds(
         rows.flatMap((r) => (r.source.licenseId === null ? [] : [r.source.licenseId])),
       ),

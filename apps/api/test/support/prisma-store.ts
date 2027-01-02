@@ -227,7 +227,6 @@ export class PrismaStoreProbe implements StoreProbe {
         assetId: a.asset_id,
         position: a.position,
         placement: a.placement,
-        size: a.size,
       }));
   }
 
@@ -243,6 +242,7 @@ export class PrismaStoreProbe implements StoreProbe {
       contentSchemaVersion: r.content_schema_version,
       status: r.status,
       autoApproved: r.auto_approved,
+      reviewedBy: r.reviewed_by,
       minor: r.minor,
       createdAt: r.created_at,
     }));

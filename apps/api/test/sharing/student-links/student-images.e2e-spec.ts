@@ -1,6 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import sharp from 'sharp';
 import { encodeId } from '../../../src/common/utils/ids.js';
 import { API_PREFIX } from '../../support/api.js';
 import { useTestApp } from '../../support/app.js';
@@ -13,34 +11,24 @@ import { malformedIds, seed, unknownId } from '../../support/seed.js';
 // Seed: Jan's worksheet 1 holds the set "Řešte rovnice" (parts a) and b)), then "Obsah kruhu"; worksheet 2 is empty.
 const JANS = encodeId(1);
 const JANS_EMPTY = encodeId(2);
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  'base64',
-);
 
 describe('images in a shared worksheet', () => {
   const ctx = useTestApp();
-  let storageRoot = '';
-  beforeAll(async () => {
-    storageRoot = await mkdtemp(path.join(tmpdir(), 'student-images-e2e-'));
-    process.env.STORAGE_ROOT = storageRoot;
-  });
-  afterAll(async () => {
-    delete process.env.STORAGE_ROOT;
-    await rm(storageRoot, { recursive: true, force: true });
-  });
 
   let n = 0;
-  /** Jan uploads an image; each has different bytes. */
+  /** Jan uploads an image, each of another size; `bytes` is the stored file (the server re-encodes uploads). */
   async function upload(): Promise<{ id: string; bytes: Buffer }> {
-    const bytes = Buffer.concat([PNG_1X1, Buffer.from(`#${++n}`)]);
+    const file = await sharp({ create: { width: ++n, height: 1, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer();
     const res = await ctx()
       .api.raw()
       .post(`${API_PREFIX}/assets`)
       .set(authHeaders('jan'))
-      .attach('file', bytes, { filename: 'a.png', contentType: 'image/png' })
+      .attach('file', file, { filename: 'a.png', contentType: 'image/png' })
       .expect(201);
-    return { id: res.body.id, bytes };
+    const stored = await ctx().api.raw().get(res.body.contentUrl).set(authHeaders('jan')).expect(200);
+    return { id: res.body.id, bytes: stored.body };
   }
   async function attachTo(problemId: string) {
     const img = await upload();
@@ -51,8 +39,7 @@ describe('images in a shared worksheet', () => {
   async function share(worksheetId = JANS): Promise<{ id: string; code: string }> {
     return (await ctx().api.as('jan').post('/student-links', { worksheetId, expiresAt: null }).expect(201)).body;
   }
-  const open = async (code: string) =>
-    (await ctx().api.as('none').get(`/shared/${code}`).expect(200)).body.worksheet;
+  const open = async (code: string) => (await ctx().api.as('none').get(`/shared/${code}`).expect(200)).body.worksheet;
   /** What a student's browser does with <img src>: no cookies, no extra headers. */
   const load = (url: string, headers: Record<string, string> = {}) => ctx().api.raw().get(url).set(headers);
   const urlOf = (code: string, assetId: string) => `${API_PREFIX}/shared/${code}/assets/${assetId}/content`;
@@ -75,7 +62,6 @@ describe('images in a shared worksheet', () => {
         {
           asset: { id: img.id, mimeType: 'image/png', contentUrl: urlOf(code, img.id) },
           placement: 'BELOW',
-          size: 'M',
         },
       ]);
       const res = await load(shown.attachments[0].asset.contentUrl).expect(200);
@@ -108,6 +94,26 @@ describe('images in a shared worksheet', () => {
     }
     expectError(await load(urlOf(empty.code, inOther.id)), 404, 'NOT_FOUND');
     expectError(await load(urlOf('ZZZZZZZZZZ', inOther.id)), 404, 'NOT_FOUND');
+  });
+
+  it('an image that is only in the result is not listed and not served; one in the assignment is', async () => {
+    const [both, resultOnly] = [await upload(), await upload()];
+    const { lockVersion } = await getProblem(ctx().api, 'jan', seed.problems.circleWorking);
+    await ctx()
+      .api.as('jan')
+      .patch(`/problems/${seed.problems.circleWorking}`, {
+        lockVersion,
+        assignment: `Viz ![a](img:${both.id})`,
+        result: `![a](img:${both.id}) ![b](img:${resultOnly.id})`,
+      })
+      .expect(200);
+    const { code } = await share();
+    const problem = (await open(code)).items[1];
+    const listed = problem.attachments.map((a: { asset: { id: string } }) => a.asset.id);
+    expect(listed).toContain(both.id);
+    expect(listed).not.toContain(resultOnly.id);
+    await load(urlOf(code, both.id)).expect(200);
+    expectError(await load(urlOf(code, resultOnly.id)), 404, 'NOT_FOUND');
   });
 
   it('the link does not open the teachers’ image route', async () => {

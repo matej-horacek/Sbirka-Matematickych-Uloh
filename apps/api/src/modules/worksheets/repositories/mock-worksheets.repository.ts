@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { comparePositions, positionAt } from '../../../common/utils/position.js';
+import { isWorkingRow } from '../../publication-links/domain/working-row.js';
 import { MockDatabase, type WorksheetProblemRow, type WorksheetRow } from '../../../database/mock-database.js';
 import type { NewWorksheet, WorksheetFilter, WorksheetsRepository } from './worksheets.repository.js';
 
@@ -16,11 +17,6 @@ export class MockWorksheetsRepository implements WorksheetsRepository {
     return this.alive.find((p) => p.id === id);
   }
 
-  async isSharedWith(worksheetId: number, userId: number): Promise<boolean> {
-    const share = this.db.teacherShares.find((s) => s.worksheetId === worksheetId);
-    return !!share && this.db.shareRecipients.some((r) => r.shareId === share.id && r.userId === userId);
-  }
-
   async findByIds(ids: number[]): Promise<WorksheetRow[]> {
     return this.alive.filter((c) => ids.includes(c.id));
   }
@@ -28,6 +24,7 @@ export class MockWorksheetsRepository implements WorksheetsRepository {
   async findMany(filter: WorksheetFilter, page: number, limit: number): Promise<{ rows: WorksheetRow[]; total: number }> {
     const matching = this.alive
       .filter((p) => filter.authorId === undefined || p.authorId === filter.authorId)
+      .filter((p) => !filter.activeAuthorsOnly || this.db.isActiveUser(p.authorId))
       .filter((p) => filter.publishStatus === undefined || p.publishStatus === filter.publishStatus)
       .filter((p) => filter.publishStatuses === undefined || filter.publishStatuses.includes(p.publishStatus))
       .filter((p) => !filter.tagIds?.length || p.tagIds.some((t) => filter.tagIds!.includes(t)))
@@ -84,5 +81,14 @@ export class MockWorksheetsRepository implements WorksheetsRepository {
       ...this.db.worksheetProblems.filter((i) => i.worksheetId !== worksheetId),
       ...problemIds.map((problemId, index) => ({ worksheetId, problemId, position: positionAt(index) })),
     ];
+  }
+
+  async unlinkFromPublicCopies(problemIds: number[]): Promise<void> {
+    const publicIds = new Set(this.db.worksheets.filter((w) => !isWorkingRow(w)).map((w) => w.id));
+    const gone = this.db.worksheetProblems.filter(
+      (i) => problemIds.includes(i.problemId) && publicIds.has(i.worksheetId),
+    );
+    this.db.worksheetProblems = this.db.worksheetProblems.filter((i) => !gone.includes(i));
+    for (const id of new Set(gone.map((i) => i.worksheetId))) await this.incrementVersion(id);
   }
 }

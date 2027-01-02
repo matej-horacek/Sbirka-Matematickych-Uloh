@@ -37,30 +37,29 @@ export class MockAssetsRepository implements AssetsRepository {
         (a) =>
           a.deletedAt === null &&
           (filter === 'public'
-            ? a.publishStatus === 'PUBLISHED'
-            : a.uploadedBy === filter.uploadedBy && a.publishStatus === 'PRIVATE'),
+            ? a.publishStatus === 'PUBLISHED' && this.db.isActiveUser(a.uploadedBy)
+            : 'publicCopies' in filter
+              ? filter.publicCopies.includes(a.publishStatus)
+              : a.uploadedBy === filter.uploadedBy && a.publishStatus === 'PRIVATE'),
       )
       // Same order as Prisma: newest first, the higher id first when two share a millisecond.
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id);
     return { rows: matching.slice((page - 1) * limit, page * limit), total: matching.length };
   }
 
-  async findVisible(id: number, userId: number): Promise<AssetRow | undefined> {
-    const sharedWithMe = (assetId: number) => {
-      const share = this.db.teacherShares.find((s) => s.assetId === assetId);
-      return !!share && this.db.shareRecipients.some((r) => r.shareId === share.id && r.userId === userId);
-    };
-    const row = this.db.assets.find(
-      (a) =>
-        a.id === id &&
-        a.deletedAt === null &&
-        (a.uploadedBy === userId || a.publishStatus === 'PUBLISHED' || sharedWithMe(a.id)),
-    );
-    return row ? { ...row } : undefined;
-  }
-
   async findByIds(ids: number[]): Promise<AssetRow[]> {
     return this.db.assets.filter((a) => ids.includes(a.id) && a.deletedAt === null).map((a) => ({ ...a }));
+  }
+
+  async findWorkingByStorageKey(userId: number, storageKey: string): Promise<AssetRow | undefined> {
+    const row = this.db.assets.find(
+      (a) =>
+        a.uploadedBy === userId &&
+        a.storageKey === storageKey &&
+        a.deletedAt === null &&
+        a.publishStatus === 'PRIVATE',
+    );
+    return row ? { ...row } : undefined;
   }
 
   async insertCopy(data: NewAssetCopy): Promise<AssetRow> {

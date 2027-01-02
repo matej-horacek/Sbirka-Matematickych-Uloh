@@ -1,32 +1,38 @@
 # Data structure and lifecycle
 
-Problems, Sets and Worksheets can all be published with review.
+Problems, Sets and Worksheets can all be published. A verified teacher's publish is reviewed by an admin first.
 
 ## Problems
-
+#### What it is
 - basic building block
+- contains text and image IDs that describe what image the text contains
+#### Who owns the problems
+- a user that creates or copies them
+#### What it can do
+- can be in many worksheets, but only one set
 
-## Sets
+### Problem set
+#### What it is
+- acts as problem
 - set is a collection of problems grouped together
+#### What it can do
+- can be added into a worksheet
+#### What must be checked:
 - set cannot be added to another set
 
+
 ## Worksheets
-- worksheets can contain both problems and sets
+#### What it is
+- worksheets can contain problems
+- problems are live references and can be edited
+- publishing worksheets publishes all content inside as a whole
 
-## Worksheets and Sets
-- Keep them separate or merge them together?
-
-Adding more problems at once to worksheet?
-
-Updating or adding published content is reviewed. Deleting or pulling it from public is not
-and is done immediately.
-
-Adding a child to set creates a copy. We want to reference it in the future.
-Less code and predictable usage across services.
-
-Implement worksheet services, controllers with frontend support.
-
-Rethink approving of content. Revise the schema and logic of the services.
+## Assets
+#### What it is
+- image record rows that connect files in storage to a DB record
+- can be added into a problem by adding an id
+- only your own images; saving checks it, and copies get their own ids
 
 
-Removing
+
+
